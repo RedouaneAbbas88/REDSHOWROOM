@@ -498,6 +498,11 @@ elif tab_choice == "💰 Enregistrer Vente":
 
             if valider_vente:
                 try:
+                    # Charger les ventes existantes avant de calculer le prochain numéro.
+                    # df_ventes n'est pas défini dans cet onglet : on le récupère ici
+                    # directement depuis Google Sheets.
+                    df_ventes = load_sheet("Ventes")
+
                     # Référence du bon de vente : date + compteur journalier.
                     # Exemple : BV-20261225-001, puis BV-20261225-002.
                     date_reference = datetime.now().strftime("%Y%m%d")
