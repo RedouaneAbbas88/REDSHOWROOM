@@ -1,11 +1,9 @@
 import io
-import html
 from datetime import datetime
 
 import gspread
 import pandas as pd
 import streamlit as st
-import streamlit.components.v1 as components
 from fpdf import FPDF
 from google.oauth2.service_account import Credentials
 
@@ -74,200 +72,114 @@ def to_number(value, default=0):
         return default
 
 
-def _pdf_export(pdf):
-    data = pdf.output(dest="S")
-    return data.encode("latin-1") if isinstance(data, str) else data
+def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=None):
+    """Génère un reçu PDF séparé pour le montant effectivement versé."""
+    pdf = FPDF()
+    pdf.add_page()
 
+    total_vente = sum(item["Total TTC"] for item in panier)
+    total_verse = sum(item["Payé"] for item in panier)
+    reste_a_payer = sum(item["Reste"] for item in panier)
 
-def _pdf_document_header(pdf, title, reference, date_text):
-    pdf.set_fill_color(24, 48, 76)
-    pdf.rect(0, 0, 210, 38, "F")
-    pdf.set_text_color(255, 255, 255)
-    pdf.set_xy(12, 8)
-    pdf.set_font("Arial", "B", 17)
-    pdf.cell(186, 9, "NORTH AFRICA ELECTRONICS", align="C", ln=True)
-    pdf.set_font("Arial", "", 9)
-    pdf.cell(186, 6, "SHOWROOM  |  DOCUMENT COMMERCIAL", align="C", ln=True)
-    pdf.set_text_color(24, 48, 76)
-    pdf.ln(8)
     pdf.set_font("Arial", "B", 16)
-    pdf.cell(186, 10, title, align="C", ln=True)
-    pdf.set_font("Arial", "", 9)
-    pdf.set_text_color(90, 100, 110)
-    pdf.cell(186, 7, f"Référence : {reference}    |    Date : {date_text}", align="C", ln=True)
-    pdf.ln(7)
-
-
-def _pdf_client_details(pdf, client):
-    pdf.set_fill_color(24, 48, 76)
-    pdf.set_text_color(255, 255, 255)
-    pdf.set_font("Arial", "B", 10)
-    pdf.cell(186, 9, "  INFORMATIONS CLIENT", border=1, fill=True, ln=True)
-    pdf.set_fill_color(244, 247, 250)
-    pdf.set_text_color(45, 55, 65)
-    pdf.set_font("Arial", "", 9)
-    pdf.cell(93, 8, f"  Client : {str(client.get('Nom',''))[:42]}", border="LR", fill=True)
-    pdf.cell(93, 8, f"Téléphone : {str(client.get('Téléphone',''))[:25]}", border="R", fill=True, ln=True)
-    pdf.cell(186, 8, f"  Adresse : {str(client.get('Adresse',''))[:100]}", border="LR", fill=True, ln=True)
-    pdf.cell(186, 8, f"  Conseiller vendeur : {str(client.get('Vendeur',''))[:80]}", border="LBR", fill=True, ln=True)
+    pdf.cell(190, 10, "NORTH AFRICA ELECTRONICS", ln=True, align="C")
     pdf.ln(8)
 
+    pdf.set_font("Arial", "B", 15)
+    pdf.cell(190, 10, "RECU DE VERSEMENT", ln=True, align="C")
+    pdf.ln(5)
 
-def _pdf_signature_area(pdf):
-    pdf.ln(18)
-    pdf.set_font("Arial", "B", 9)
-    pdf.set_text_color(65, 75, 85)
-    pdf.cell(93, 8, "Signature du client", align="C")
-    pdf.cell(93, 8, "Cachet et signature", align="C", ln=True)
-    y=pdf.get_y()+20
-    pdf.line(25,y,90,y)
-    pdf.line(120,y,185,y)
-
-
-def generate_pdf(panier, client_info, invoice_number=None, date_text=None):
-    """Génère un bon de vente PDF A4 avec une présentation professionnelle."""
-    pdf=FPDF()
-    pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.add_page()
-    date_text=date_text or datetime.now().strftime("%d/%m/%Y à %H:%M")
-    reference=invoice_number or ("BV-"+datetime.now().strftime("%Y%m%d-%H%M%S"))
-    _pdf_document_header(pdf,"BON DE VENTE",reference,date_text)
-    _pdf_client_details(pdf,client_info)
-
-    pdf.set_fill_color(24,48,76)
-    pdf.set_text_color(255,255,255)
-    pdf.set_font("Arial","B",9)
-    pdf.cell(82,10,"DÉSIGNATION",border=1,fill=True)
-    pdf.cell(20,10,"QTÉ",border=1,fill=True,align="C")
-    pdf.cell(42,10,"PRIX UNIT. TTC",border=1,fill=True,align="C")
-    pdf.cell(42,10,"TOTAL TTC",border=1,fill=True,align="C",ln=True)
-
-    total=0
-    pdf.set_font("Arial","",9)
-    pdf.set_text_color(45,55,65)
-    for i,item in enumerate(panier):
-        q=int(item["Quantité"])
-        line=float(item["Total TTC"])
-        unit=line/q if q else 0
-        total+=line
-        pdf.set_fill_color(246,248,250) if i%2==0 else pdf.set_fill_color(255,255,255)
-        pdf.cell(82,10,str(item["Produit"])[:43],border=1,fill=True)
-        pdf.cell(20,10,str(q),border=1,fill=True,align="C")
-        pdf.cell(42,10,f"{unit:,.2f} DA",border=1,fill=True,align="R")
-        pdf.cell(42,10,f"{line:,.0f} DA",border=1,fill=True,align="R",ln=True)
-
-    pdf.set_fill_color(232,238,244)
-    pdf.set_text_color(24,48,76)
-    pdf.set_font("Arial","B",10)
-    pdf.cell(144,11,"TOTAL TTC",border=1,fill=True)
-    pdf.cell(42,11,f"{total:,.0f} DA",border=1,fill=True,align="R",ln=True)
-    paid=sum(float(x["Payé"]) for x in panier)
-    remaining=sum(float(x["Reste"]) for x in panier)
-    pdf.ln(4)
-    pdf.set_font("Arial","",10)
-    pdf.cell(93,8,f"Montant versé : {paid:,.0f} DA")
-    pdf.cell(93,8,f"Reste à payer : {remaining:,.0f} DA",ln=True)
-    _pdf_signature_area(pdf)
-    pdf.set_y(-17)
-    pdf.set_font("Arial","I",8)
-    pdf.set_text_color(125,135,145)
-    pdf.cell(186,6,"NORTH AFRICA ELECTRONICS — Merci pour votre confiance.",align="C")
-    return _pdf_export(pdf)
-
-
-def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=None, date_text=None):
-    """Génère un bon de versement PDF A4 avec une présentation professionnelle."""
-    pdf=FPDF()
-    pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.add_page()
-    date_text=date_text or datetime.now().strftime("%d/%m/%Y à %H:%M")
-    _pdf_document_header(pdf,"BON DE VERSEMENT",receipt_number,date_text)
-    _pdf_client_details(pdf,client_info)
-
-    total=sum(float(x["Total TTC"]) for x in panier)
-    paid=sum(float(x["Payé"]) for x in panier)
-    remaining=sum(float(x["Reste"]) for x in panier)
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 8, f"Numero du recu : {receipt_number}", ln=True)
+    pdf.cell(190, 8, f"Date : {datetime.now().strftime('%d/%m/%Y a %H:%M')}", ln=True)
     if invoice_number:
-        pdf.set_font("Arial","",10)
-        pdf.set_text_color(60,70,80)
-        pdf.cell(186,8,f"Référence de la vente : {invoice_number}",ln=True)
-    pdf.set_fill_color(24,48,76)
-    pdf.set_text_color(255,255,255)
-    pdf.set_font("Arial","B",10)
-    pdf.cell(186,9,"  DÉTAIL DU VERSEMENT",border=1,fill=True,ln=True)
-    pdf.set_fill_color(244,247,250)
-    pdf.set_text_color(45,55,65)
-    pdf.set_font("Arial","",10)
-    pdf.cell(93,10,"  Montant total de la vente",border=1,fill=True)
-    pdf.cell(93,10,f"{total:,.0f} DA",border=1,fill=True,align="R",ln=True)
-    pdf.set_fill_color(232,238,244)
-    pdf.set_text_color(24,48,76)
-    pdf.set_font("Arial","B",14)
-    pdf.cell(93,13,"  MONTANT VERSÉ",border=1,fill=True)
-    pdf.cell(93,13,f"{paid:,.0f} DA",border=1,fill=True,align="R",ln=True)
-    pdf.set_fill_color(255,255,255)
-    pdf.set_font("Arial","B",11)
-    pdf.cell(93,10,"  Solde restant à payer",border=1,fill=True)
-    pdf.cell(93,10,f"{remaining:,.0f} DA",border=1,fill=True,align="R",ln=True)
-    _pdf_signature_area(pdf)
-    pdf.set_y(-17)
-    pdf.set_font("Arial","I",8)
-    pdf.set_text_color(125,135,145)
-    pdf.cell(186,6,"Reçu établi pour servir de justificatif de versement.",align="C")
-    return _pdf_export(pdf)
+        pdf.cell(190, 8, f"Reference de vente : {invoice_number}", ln=True)
+
+    pdf.ln(5)
+    pdf.set_font("Arial", "B", 11)
+    pdf.cell(190, 8, "Informations client", ln=True)
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 8, f"Nom : {client_info['Nom']}", ln=True)
+    pdf.cell(190, 8, f"Telephone : {client_info['Téléphone']}", ln=True)
+    if client_info.get("Adresse"):
+        pdf.multi_cell(190, 8, f"Adresse : {client_info['Adresse']}")
+    if client_info.get("Vendeur"):
+        pdf.cell(190, 8, f"Conseiller vendeur : {client_info['Vendeur']}", ln=True)
+
+    pdf.ln(5)
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 9, f"Montant total de la vente : {total_vente:,.0f} DA", ln=True)
+    pdf.set_font("Arial", "B", 13)
+    pdf.cell(190, 11, f"MONTANT VERSE : {total_verse:,.0f} DA", border=1, ln=True, align="C")
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 9, f"Reste a payer : {reste_a_payer:,.0f} DA", ln=True)
+
+    pdf.ln(18)
+    pdf.cell(95, 10, "Signature du client", align="C")
+    pdf.cell(95, 10, "Cachet et signature", ln=True, align="C")
+    pdf.ln(20)
+    pdf.cell(95, 10, "________________________", align="C")
+    pdf.cell(95, 10, "________________________", ln=True, align="C")
+
+    output = pdf.output(dest="S")
+    if isinstance(output, str):
+        output = output.encode("latin-1")
+    return output
 
 
-def _print_shell(title, reference, date_text, client, body):
-    esc = lambda v: html.escape(str(v if v is not None else ""))
-    return f'''<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-*{{box-sizing:border-box}} body{{margin:0;background:#eef1f5;color:#263445;font-family:Arial,sans-serif}}
-.toolbar{{max-width:850px;margin:16px auto;text-align:right}} .print-btn{{background:#18304c;color:white;border:0;border-radius:7px;padding:12px 20px;font-weight:bold;font-size:14px;cursor:pointer}}
-.page{{width:210mm;min-height:297mm;margin:0 auto 24px;padding:18mm 16mm;background:white;box-shadow:0 2px 16px #0002}}
-.brand{{background:#18304c;color:white;text-align:center;padding:22px 16px;margin:-18mm -16mm 22px}} .brand h1{{margin:0 0 5px;font-size:22px;letter-spacing:.5px}} .brand p{{margin:0;font-size:10px;letter-spacing:2px}}
-h2{{text-align:center;color:#18304c;font-size:23px;margin:20px 0 8px}} .ref{{text-align:center;color:#687789;font-size:12px;margin-bottom:22px}}
-.section{{background:#18304c;color:white;padding:10px 12px;font-size:12px;font-weight:bold}}
-.client{{display:grid;grid-template-columns:1fr 1fr;border:1px solid #dce3eb;margin-bottom:22px}} .client div{{padding:10px 12px;border-bottom:1px solid #e5eaf0;font-size:12px;overflow-wrap:anywhere}} .wide{{grid-column:1/-1}}
-.label{{color:#748195;font-size:10px;text-transform:uppercase;display:block;margin-bottom:4px}}
-table{{width:100%;border-collapse:collapse;font-size:11px}} th{{background:#e8eef4;color:#18304c;text-align:left;padding:11px 9px}} td{{border-bottom:1px solid #e5eaf0;padding:11px 9px}} .num{{text-align:right;white-space:nowrap}}
-.total{{margin:14px 0 0 auto;width:58%}} .total td{{border:0;padding:8px 10px}} .grand td{{background:#18304c;color:white;font-weight:bold;font-size:15px}}
-.payment{{border:1px solid #dce3eb;margin-top:18px}} .payrow{{display:flex;justify-content:space-between;padding:14px;border-bottom:1px solid #e5eaf0}} .amount{{background:#edf2f7;color:#18304c;font-weight:bold;font-size:18px}}
-.signatures{{display:grid;grid-template-columns:1fr 1fr;gap:35px;margin-top:75px;text-align:center;font-size:11px}} .signatures div{{border-top:1px solid #9aa6b2;padding-top:9px}}
-.footer{{margin-top:45px;text-align:center;color:#8793a1;font-size:10px}}
-@page{{size:A4;margin:0}} @media print{{body{{background:white}}.toolbar{{display:none!important}}.page{{margin:0;box-shadow:none;width:210mm;min-height:297mm}}}}
-@media(max-width:850px){{.page{{width:100%;min-height:auto;padding:24px}}.brand{{margin:-24px -24px 20px}}.toolbar{{padding:0 12px}}}}
-</style></head><body><div class="toolbar"><button class="print-btn" onclick="window.print()">🖨️ Imprimer ce document</button></div>
-<main class="page"><header class="brand"><h1>NORTH AFRICA ELECTRONICS</h1><p>SHOWROOM · DOCUMENT COMMERCIAL</p></header>
-<h2>{esc(title)}</h2><div class="ref">Référence : {esc(reference)} &nbsp; | &nbsp; Date : {esc(date_text)}</div>
-<div class="section">INFORMATIONS CLIENT</div><section class="client">
-<div><span class="label">Nom du client</span><strong>{esc(client.get('Nom',''))}</strong></div>
-<div><span class="label">Téléphone</span><strong>{esc(client.get('Téléphone',''))}</strong></div>
-<div class="wide"><span class="label">Adresse</span><strong>{esc(client.get('Adresse',''))}</strong></div>
-<div class="wide"><span class="label">Conseiller vendeur</span><strong>{esc(client.get('Vendeur',''))}</strong></div></section>
-{body}<footer class="footer">NORTH AFRICA ELECTRONICS — Merci pour votre confiance.</footer></main></body></html>'''
+def generate_pdf(panier, client_info, invoice_number=None):
+    """Génère une facture ou un bon de vente PDF."""
+    pdf = FPDF()
+    pdf.add_page()
 
+    pdf.set_font("Arial", "B", 16)
+    pdf.cell(190, 10, "NORTH AFRICA ELECTRONICS", ln=True, align="C")
 
-def generate_sale_print_html(panier, client, reference, date_text):
-    rows=[]; total=0
+    pdf.ln(5)
+    pdf.set_font("Arial", "B", 14)
+    title = "FACTURE" if invoice_number else "BON DE VENTE"
+    pdf.cell(190, 10, title, ln=True, align="C")
+
+    pdf.set_font("Arial", size=10)
+    pdf.cell(190, 8, f"Date : {datetime.now().strftime('%d/%m/%Y')}", ln=True)
+
+    if invoice_number:
+        pdf.cell(190, 8, f"Facture N° : {invoice_number}", ln=True)
+
+    pdf.cell(190, 8, f"Client : {client_info['Nom']}", ln=True)
+    pdf.cell(190, 8, f"Téléphone : {client_info['Téléphone']}", ln=True)
+    if client_info.get("Adresse"):
+        pdf.multi_cell(190, 8, f"Adresse : {client_info['Adresse']}")
+    if client_info.get("Vendeur"):
+        pdf.cell(190, 8, f"Conseiller vendeur : {client_info['Vendeur']}", ln=True)
+
+    pdf.ln(5)
+    pdf.set_font("Arial", "B", 10)
+    pdf.cell(85, 9, "Produit", border=1)
+    pdf.cell(20, 9, "Qté", border=1, align="C")
+    pdf.cell(40, 9, "Prix unitaire TTC", border=1, align="C")
+    pdf.cell(45, 9, "Total TTC", border=1, ln=True, align="C")
+
+    pdf.set_font("Arial", size=9)
+    total_global = 0
+
     for item in panier:
-        q=int(item["Quantité"]); line=float(item["Total TTC"]); unit=line/q if q else 0; total+=line
-        rows.append(f"<tr><td>{html.escape(str(item['Produit']))}</td><td class='num'>{q}</td><td class='num'>{unit:,.2f} DA</td><td class='num'>{line:,.0f} DA</td></tr>")
-    paid=sum(float(x["Payé"]) for x in panier); rest=sum(float(x["Reste"]) for x in panier)
-    body=f'''<table><thead><tr><th>Produit</th><th class="num">Qté</th><th class="num">Prix unitaire TTC</th><th class="num">Total TTC</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
-<table class="total"><tr class="grand"><td>TOTAL TTC</td><td class="num">{total:,.0f} DA</td></tr><tr><td>Montant versé</td><td class="num">{paid:,.0f} DA</td></tr><tr><td>Reste à payer</td><td class="num">{rest:,.0f} DA</td></tr></table>
-<div class="signatures"><div>Signature du client</div><div>Cachet et signature</div></div>'''
-    return _print_shell("BON DE VENTE",reference,date_text,client,body)
+        total_global += item["Total TTC"]
+        pdf.cell(85, 9, str(item["Produit"])[:42], border=1)
+        pdf.cell(20, 9, str(item["Quantité"]), border=1, align="C")
+        prix_ttc = item["Total TTC"] / item["Quantité"] if item["Quantité"] else 0
+        pdf.cell(40, 9, f"{prix_ttc:,.2f} DA", border=1, align="R")
+        pdf.cell(45, 9, f"{item['Total TTC']:,.2f} DA", border=1, ln=True, align="R")
 
+    pdf.set_font("Arial", "B", 10)
+    pdf.cell(145, 10, "TOTAL TTC", border=1)
+    pdf.cell(45, 10, f"{total_global:,.2f} DA", border=1, ln=True, align="R")
 
-def generate_receipt_print_html(panier, client, reference, sale_reference, date_text):
-    total=sum(float(x["Total TTC"]) for x in panier); paid=sum(float(x["Payé"]) for x in panier); rest=sum(float(x["Reste"]) for x in panier)
-    body=f'''<div class="payment"><div class="section">DÉTAIL DU VERSEMENT</div>
-<div class="payrow"><span>Référence de la vente</span><strong>{html.escape(str(sale_reference or '—'))}</strong></div>
-<div class="payrow"><span>Montant total de la vente</span><strong>{total:,.0f} DA</strong></div>
-<div class="payrow amount"><span>MONTANT VERSÉ</span><span>{paid:,.0f} DA</span></div>
-<div class="payrow"><span>Solde restant à payer</span><strong>{rest:,.0f} DA</strong></div></div>
-<div class="signatures"><div>Signature du client</div><div>Cachet et signature</div></div>'''
-    return _print_shell("BON DE VERSEMENT",reference,date_text,client,body)
+    # FPDF 1.x retourne une chaîne ; FPDF 2.x retourne des octets.
+    output = pdf.output(dest="S")
+    if isinstance(output, str):
+        output = output.encode("latin-1")
+    return output
 
 
 # =====================================================
@@ -321,11 +233,6 @@ if "charges_panier" not in st.session_state:
 # Streamlit (clic sur télécharger, changement de widget, etc.) dans la même session.
 if "derniere_vente_documents" not in st.session_state:
     st.session_state.derniere_vente_documents = None
-
-if "show_sale_preview" not in st.session_state:
-    st.session_state.show_sale_preview = False
-if "show_receipt_preview" not in st.session_state:
-    st.session_state.show_receipt_preview = False
 
 
 # =====================================================
@@ -552,9 +459,6 @@ elif tab_choice == "💰 Enregistrer Vente":
 
                     numero_recu = generate_reference("VER") if total_verse > 0 else None
                     date_vente = datetime.now().strftime("%Y%m%d-%H%M%S")
-                    date_vente_affichage = datetime.now().strftime("%d/%m/%Y à %H:%M")
-                    st.session_state.show_sale_preview = False
-                    st.session_state.show_receipt_preview = False
 
                     st.session_state.derniere_vente_documents = {
                         "panier": panier_enregistre,
@@ -562,7 +466,6 @@ elif tab_choice == "💰 Enregistrer Vente":
                         "numero_facture": prochain_num,
                         "numero_recu": numero_recu,
                         "date_fichier": date_vente,
-                        "date_affichage": date_vente_affichage,
                         "total_verse": total_verse,
                     }
 
@@ -576,52 +479,55 @@ elif tab_choice == "💰 Enregistrer Vente":
                 except Exception as e:
                     st.error(f"Erreur lors de l'enregistrement de la vente : {e}")
 
-        # Documents disponibles après l'enregistrement de la vente.
+        # Zone indépendante des boutons d'enregistrement :
+        # chaque document peut être téléchargé à tout moment, plusieurs fois.
         documents = st.session_state.derniere_vente_documents
         if documents:
             st.divider()
-            st.subheader("📄 Documents de la dernière vente")
-            st.caption("Imprime ou télécharge chaque document sans refaire la saisie ni enregistrer une deuxième fois.")
-            date_doc = documents.get("date_affichage", datetime.now().strftime("%d/%m/%Y à %H:%M"))
-            ref_vente = documents.get("numero_facture") or f"BV-{documents['date_fichier']}"
+            st.subheader("📄 Documents de la dernière vente enregistrée")
+            st.caption(
+                "Tu peux télécharger chaque document séparément, autant de fois que nécessaire. "
+                "Le téléchargement ne réenregistre pas la vente."
+            )
 
-            bon_vente_pdf = generate_pdf(documents["panier"], documents["client"], ref_vente, date_text=date_doc)
-            bon_vente_html = generate_sale_print_html(documents["panier"], documents["client"], ref_vente, date_doc)
+            bon_vente_pdf = generate_pdf(
+                documents["panier"],
+                documents["client"],
+                None,  # Toujours produire un BON DE VENTE, pas une facture.
+            )
 
-            st.markdown("#### 📄 Bon de vente")
-            c1, c2 = st.columns(2)
-            with c1:
-                st.download_button("⬇️ Télécharger le bon de vente (PDF)", data=bon_vente_pdf,
-                    file_name=f"bon_vente_{documents['date_fichier']}.pdf", mime="application/pdf",
-                    key="download_sale_document_persistent", use_container_width=True)
-            with c2:
-                if st.button("🖨️ Imprimer le bon de vente", key="show_print_sale", use_container_width=True):
-                    st.session_state.show_sale_preview = True
-            if st.session_state.show_sale_preview:
-                with st.expander("Aperçu du bon de vente", expanded=True):
-                    components.html(bon_vente_html, height=1050, scrolling=True)
+            col_doc1, col_doc2 = st.columns(2)
+            with col_doc1:
+                st.download_button(
+                    "📄 Télécharger le bon de vente",
+                    data=bon_vente_pdf,
+                    file_name=f"bon_vente_{documents['date_fichier']}.pdf",
+                    mime="application/pdf",
+                    key="download_sale_document_persistent",
+                    use_container_width=True,
+                )
 
-            st.divider()
-            st.markdown("#### 🧾 Bon de versement")
-            if documents["total_verse"] > 0:
-                recu_pdf = generate_receipt_pdf(documents["panier"], documents["client"],
-                    documents["numero_recu"], documents["numero_facture"] or None, date_text=date_doc)
-                recu_html = generate_receipt_print_html(documents["panier"], documents["client"],
-                    documents["numero_recu"], documents["numero_facture"] or None, date_doc)
-                c3, c4 = st.columns(2)
-                with c3:
-                    st.download_button("⬇️ Télécharger le bon de versement (PDF)", data=recu_pdf,
-                        file_name=f"bon_versement_{documents['numero_recu']}.pdf", mime="application/pdf",
-                        key="download_payment_receipt_persistent", use_container_width=True)
-                with c4:
-                    if st.button("🖨️ Imprimer le bon de versement", key="show_print_receipt", use_container_width=True):
-                        st.session_state.show_receipt_preview = True
-                if st.session_state.show_receipt_preview:
-                    with st.expander("Aperçu du bon de versement", expanded=True):
-                        components.html(recu_html, height=850, scrolling=True)
-            else:
-                st.info("Aucun bon de versement : aucun montant n'a été payé pour cette vente.")
-
+            with col_doc2:
+                if documents["total_verse"] > 0:
+                    recu_pdf = generate_receipt_pdf(
+                        documents["panier"],
+                        documents["client"],
+                        documents["numero_recu"],
+                        documents["numero_facture"] or None,
+                    )
+                    st.download_button(
+                        "🧾 Télécharger le bon de versement",
+                        data=recu_pdf,
+                        file_name=f"bon_versement_{documents['numero_recu']}.pdf",
+                        mime="application/pdf",
+                        key="download_payment_receipt_persistent",
+                        use_container_width=True,
+                    )
+                else:
+                    st.info(
+                        "Aucun bon de versement : aucun montant n'a été payé "
+                        "pour cette vente."
+                    )
 
 
 # =====================================================
