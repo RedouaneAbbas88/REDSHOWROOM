@@ -498,24 +498,10 @@ elif tab_choice == "💰 Enregistrer Vente":
 
             if valider_vente:
                 try:
-                    df_ventes = load_sheet("Ventes")
-
-                    dernier = 0
-                    if (
-                        not df_ventes.empty
-                        and "Numéro de facture" in df_ventes.columns
-                    ):
-                        factures = (
-                            df_ventes["Numéro de facture"]
-                            .dropna()
-                            .astype(str)
-                        )
-                        nums = factures.str.split("/").str[0]
-                        nums = pd.to_numeric(nums, errors="coerce").dropna()
-                        if not nums.empty:
-                            dernier = int(nums.max())
-
-                    prochain_num = f"{dernier + 1:03d}/{datetime.now().year}"
+                    # Référence unique du bon de vente (pas de compteur séquentiel).
+                    # Les microsecondes évitent les doublons si plusieurs commandes
+                    # sont enregistrées rapidement.
+                    prochain_num = f"BV-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
 
                     for item in st.session_state.panier:
                         row = [
