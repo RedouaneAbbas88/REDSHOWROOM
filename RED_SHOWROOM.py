@@ -79,7 +79,9 @@ def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=Non
     pdf = FPDF()
     pdf.add_page()
 
-    total_vente = sum(item["Total TTC"] for item in panier)
+    total_vente_brut = sum(item["Total TTC"] for item in panier)
+    remise_globale = sum(to_number(item.get("Remise globale", 0)) for item in panier)
+    total_vente = max(total_vente_brut - remise_globale, 0)
     total_verse = sum(item["Payé"] for item in panier)
 
     pdf.set_font("Arial", "B", 16)
@@ -170,9 +172,14 @@ def generate_pdf(panier, client_info, sale_number=None):
         pdf.cell(40, 9, f"{prix_ttc:,.2f} DA", border=1, align="R")
         pdf.cell(45, 9, f"{item['Total TTC']:,.2f} DA", border=1, ln=True, align="R")
 
+    remise_globale = sum(to_number(item.get("Remise globale", 0)) for item in panier)
+    total_net = max(total_global - remise_globale, 0)
+
     pdf.set_font("Arial", "B", 10)
-    pdf.cell(145, 10, "TOTAL TTC", border=1)
+    pdf.cell(145, 10, "MONTANT AVANT REMISE", border=1)
     pdf.cell(45, 10, f"{total_global:,.2f} DA", border=1, ln=True, align="R")
+    pdf.cell(145, 10, "NET A PAYER APRES REMISE", border=1)
+    pdf.cell(45, 10, f"{total_net:,.2f} DA", border=1, ln=True, align="R")
 
     # FPDF 1.x retourne une chaîne ; FPDF 2.x retourne des octets.
     output = pdf.output(dest="S")
@@ -186,6 +193,8 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
     """Construit une version HTML A4 avec un bouton d'impression du document."""
     esc = html_lib.escape
     total = sum(to_number(item.get("Total TTC", 0)) for item in panier)
+    remise_globale = sum(to_number(item.get("Remise globale", 0)) for item in panier)
+    total_net = max(total - remise_globale, 0)
     paid = sum(to_number(item.get("Payé", 0)) for item in panier)
     rows = ""
     if not receipt:
@@ -206,14 +215,17 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
         <div class="amount-box"><span>MONTANT VERSE</span>
         <strong>{paid:,.0f} DA</strong></div>
         <div class="totals">
-          <p>Montant total de la vente : <b>{total:,.0f} DA</b></p>
+          <p>Montant total de la vente : <b>{total_net:,.0f} DA</b></p>
           <p>Mode : <b>Versement reçu</b></p>
         </div>"""
     else:
         body = f"""
         <table><thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire TTC</th><th>Total TTC</th></tr></thead>
         <tbody>{rows}</tbody></table>
-        <div class="total-line">TOTAL TTC : <strong>{total:,.0f} DA</strong></div>
+        <div class="totals">
+          <p>Montant avant remise : <b>{total:,.0f} DA</b></p>
+        </div>
+        <div class="total-line">NET À PAYER APRÈS REMISE : <strong>{total_net:,.0f} DA</strong></div>
         <div class="totals"><p>Montant encaissé : <b>{paid:,.0f} DA</b></p></div>"""
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
       body{{font-family:Arial,sans-serif;color:#1f2937;margin:0;background:#eef2f7}}
@@ -315,7 +327,7 @@ def preparer_nouvelle_commande():
     for key in (
         "vente_produit", "vente_quantite", "vente_vendeur",
         "vente_client_nom", "vente_client_tel", "vente_client_adresse",
-        "vente_montant_paye",
+        "vente_montant_paye", "vente_remise_globale",
     ):
         st.session_state.pop(key, None)
 
@@ -480,9 +492,24 @@ elif tab_choice == "💰 Enregistrer Vente":
 
             total_panier = sum(item["Total TTC"] for item in st.session_state.panier)
             paye_panier = sum(item["Payé"] for item in st.session_state.panier)
-            col1, col2 = st.columns(2)
-            col1.metric("Total TTC", f"{total_panier:,.0f} DA")
-            col2.metric("Montant encaissé", f"{paye_panier:,.0f} DA")
+
+            remise_globale = st.number_input(
+                "Remise globale sur la commande (DA)",
+                min_value=0,
+                value=0,
+                step=500,
+                key="vente_remise_globale",
+                help="Saisir ici le montant total de la remise accordée sur l'ensemble du bon de vente. "
+                     "Le document affichera le montant avant remise et le net à payer, sans afficher la remise."
+            )
+            net_a_payer = max(total_panier - int(remise_globale), 0)
+            reste_a_payer = max(net_a_payer - paye_panier, 0)
+
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Montant avant remise", f"{total_panier:,.0f} DA")
+            col2.metric("Net à payer après remise", f"{net_a_payer:,.0f} DA")
+            col3.metric("Montant encaissé", f"{paye_panier:,.0f} DA")
+            st.caption(f"Reste à payer après remise : {reste_a_payer:,.0f} DA")
 
             col_validate, col_clear = st.columns(2)
 
@@ -498,6 +525,19 @@ elif tab_choice == "💰 Enregistrer Vente":
 
             if valider_vente:
                 try:
+                    remise_globale = int(st.session_state.get("vente_remise_globale", 0) or 0)
+                    total_brut_commande = sum(item["Total TTC"] for item in st.session_state.panier)
+                    total_paye_commande = sum(item["Payé"] for item in st.session_state.panier)
+                    net_commande = max(total_brut_commande - remise_globale, 0)
+
+                    if remise_globale > total_brut_commande:
+                        raise ValueError("La remise globale ne peut pas dépasser le montant total de la commande.")
+                    if total_paye_commande > net_commande:
+                        raise ValueError(
+                            "Le montant déjà saisi comme encaissé dépasse le net à payer après remise. "
+                            "Corrige le montant versé ou la remise."
+                        )
+
                     # Charger les ventes existantes avant de calculer le prochain numéro.
                     # df_ventes n'est pas défini dans cet onglet : on le récupère ici
                     # directement depuis Google Sheets.
@@ -537,7 +577,17 @@ elif tab_choice == "💰 Enregistrer Vente":
                     dernier_num_jour = max(numeros_jour, default=0)
                     prochain_num = f"{prefixe_reference}{dernier_num_jour + 1:03d}"
 
-                    for item in st.session_state.panier:
+                    # Ajouter une colonne dédiée à la remise globale si elle n'existe pas.
+                    # La remise est stockée une seule fois (sur la première ligne de la commande).
+                    entetes_ventes = worksheet_ventes.row_values(1)
+                    if "Remise globale" not in entetes_ventes:
+                        worksheet_ventes.update_cell(1, len(entetes_ventes) + 1, "Remise globale")
+
+                    for index_item, item in enumerate(st.session_state.panier):
+                        # Le reste global est conservé sur la première ligne de la commande
+                        # pour éviter de compter plusieurs fois la remise dans l'archive.
+                        reste_ligne = int(net_commande - total_paye_commande) if index_item == 0 else 0
+                        remise_ligne = remise_globale if index_item == 0 else 0
                         row = [
                             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                             item["Nom"],
@@ -552,9 +602,10 @@ elif tab_choice == "💰 Enregistrer Vente":
                             item["Prix"],
                             item["Total TTC"],
                             item["Payé"],
-                            item["Reste"],
+                            reste_ligne,
                             prochain_num,
                             item["Vendeur"],
+                            remise_ligne,
                         ]
                         append_row("Ventes", row)
 
@@ -761,12 +812,15 @@ elif tab_choice == "🗂️ Archive clients":
             for idx, (commande_ref, lignes) in enumerate(ventes_client.groupby("_commande", sort=False)):
                 premiere = lignes.iloc[0]
                 date_cmd = str(premiere.get("Date", ""))
-                total_cmd = sum(to_number(v) for v in lignes.get("Total TTC", pd.Series(dtype=float)))
+                total_brut_cmd = sum(to_number(v) for v in lignes.get("Total TTC", pd.Series(dtype=float)))
+                remise_cmd = sum(to_number(v) for v in lignes.get("Remise globale", pd.Series(dtype=float)))
+                total_cmd = max(total_brut_cmd - remise_cmd, 0)
                 paye_cmd = sum(to_number(v) for v in lignes.get("Payé", pd.Series(dtype=float)))
+                reste_enregistre = sum(to_number(v) for v in lignes.get("Reste", pd.Series(dtype=float)))
                 with st.container(border=True):
                     st.markdown(f"**Commande : {commande_ref}**")
                     st.caption(f"Date : {date_cmd} · {len(lignes)} produit(s)")
-                    reste_cmd = max(total_cmd - paye_cmd, 0)
+                    reste_cmd = reste_enregistre if "Remise globale" in lignes.columns else max(total_cmd - paye_cmd, 0)
                     c1, c2, c3 = st.columns(3)
                     c1.metric("Total TTC", f"{total_cmd:,.0f} DA")
                     c2.metric("Montant versé", f"{paye_cmd:,.0f} DA")
@@ -780,6 +834,7 @@ elif tab_choice == "🗂️ Archive clients":
                             "Total TTC": to_number(ligne.get("Total TTC", 0)),
                             "Payé": to_number(ligne.get("Payé", 0)),
                             "Reste": to_number(ligne.get("Reste", 0)),
+                            "Remise globale": to_number(ligne.get("Remise globale", 0)),
                         })
                     client_archive = {
                         "Nom": nom_client,
