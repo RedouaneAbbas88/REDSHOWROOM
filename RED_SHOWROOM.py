@@ -498,10 +498,30 @@ elif tab_choice == "💰 Enregistrer Vente":
 
             if valider_vente:
                 try:
-                    # Référence unique du bon de vente (pas de compteur séquentiel).
-                    # Les microsecondes évitent les doublons si plusieurs commandes
-                    # sont enregistrées rapidement.
-                    prochain_num = f"BV-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
+                    # Référence du bon de vente : date + compteur journalier.
+                    # Exemple : BV-20261225-001, puis BV-20261225-002.
+                    date_reference = datetime.now().strftime("%Y%m%d")
+                    prefixe_reference = f"BV-{date_reference}-"
+                    dernier_num_jour = 0
+
+                    if not df_ventes.empty and "Numéro de facture" in df_ventes.columns:
+                        references = (
+                            df_ventes["Numéro de facture"]
+                            .dropna()
+                            .astype(str)
+                            .str.strip()
+                        )
+                        references_jour = references[
+                            references.str.startswith(prefixe_reference)
+                        ]
+                        numeros_jour = pd.to_numeric(
+                            references_jour.str[len(prefixe_reference):],
+                            errors="coerce"
+                        ).dropna()
+                        if not numeros_jour.empty:
+                            dernier_num_jour = int(numeros_jour.max())
+
+                    prochain_num = f"{prefixe_reference}{dernier_num_jour + 1:03d}"
 
                     for item in st.session_state.panier:
                         row = [
