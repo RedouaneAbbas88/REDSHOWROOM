@@ -302,16 +302,9 @@ elif tab_choice == "💰 Enregistrer Vente":
         st.divider()
         st.subheader("Informations client")
 
-        col1, col2 = st.columns(2)
-        with col1:
-            client_nom = st.text_input("Nom du client *")
-            client_tel = st.text_input("Téléphone *")
-            client_email = st.text_input("Email")
-            client_adresse = st.text_input("Adresse")
-        with col2:
-            client_rc = st.text_input("RC")
-            client_nif = st.text_input("NIF")
-            client_art = st.text_input("ART")
+        client_nom = st.text_input("Nom du client *")
+        client_tel = st.text_input("Contact téléphone *")
+        client_adresse = st.text_input("Adresse *")
 
         montant_paye = st.number_input(
             "Montant payé pour ce produit (DA)",
@@ -328,8 +321,8 @@ elif tab_choice == "💰 Enregistrer Vente":
         generer_recu = st.checkbox("Imprimer le reçu de versement (si un montant est payé)")
 
         if st.button("➕ Ajouter au panier"):
-            if not client_nom.strip() or not client_tel.strip():
-                st.error("Merci de remplir les champs obligatoires : nom et téléphone.")
+            if not client_nom.strip() or not client_tel.strip() or not client_adresse.strip():
+                st.error("Merci de remplir les trois champs obligatoires : nom du client, téléphone et adresse.")
             else:
                 st.session_state.panier.append(
                     {
@@ -341,10 +334,6 @@ elif tab_choice == "💰 Enregistrer Vente":
                         "Reste": int(reste),
                         "Nom": client_nom.strip(),
                         "Téléphone": client_tel.strip(),
-                        "Email": client_email.strip(),
-                        "RC": client_rc.strip(),
-                        "NIF": client_nif.strip(),
-                        "ART": client_art.strip(),
                         "Adresse": client_adresse.strip(),
                     }
                 )
@@ -405,11 +394,11 @@ elif tab_choice == "💰 Enregistrer Vente":
                         row = [
                             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                             item["Nom"],
-                            item["Email"],
+                            "",  # Ancienne colonne Email conservée pour respecter la structure Google Sheets
                             item["Téléphone"],
-                            item["RC"],
-                            item["NIF"],
-                            item["ART"],
+                            "",  # Ancienne colonne RC
+                            "",  # Ancienne colonne NIF
+                            "",  # Ancienne colonne ART
                             item["Adresse"],
                             item["Produit"],
                             item["Quantité"],
