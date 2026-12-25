@@ -506,14 +506,22 @@ if tab_choice == "💰 Enregistrer Vente":
         st.subheader("Attribution du vendeur")
 
         if vendeurs_disponibles:
-            vendeur = st.selectbox("Conseiller vendeur *", vendeurs_disponibles, key="vente_vendeur")
-        else:
-            vendeur = st.text_input(
-                "Nom du vendeur / conseiller *",
-                placeholder="Saisir le nom du conseiller",
-                help="Pour obtenir une liste déroulante, crée une feuille Google Sheets avec une colonne Vendeur.",
+            vendeurs_selectionnes = st.multiselect(
+                "Conseiller(s) vendeur(s) *",
+                options=vendeurs_disponibles,
                 key="vente_vendeur",
+                placeholder="Sélectionner un ou plusieurs vendeurs",
+                help="Vous pouvez sélectionner plusieurs vendeurs pour une même vente.",
             )
+        else:
+            vendeurs_saisis = st.text_input(
+                "Nom(s) du/des vendeur(s) *",
+                placeholder="Saisir les noms des vendeurs séparés par une virgule",
+                help="Pour obtenir une sélection multiple, crée une feuille Google Sheets « Vendeurs » avec une colonne « Vendeur ».",
+                key="vente_vendeur_saisie",
+            )
+            vendeurs_selectionnes = [nom.strip() for nom in vendeurs_saisis.split(",") if nom.strip()]
+        vendeur = ", ".join(vendeurs_selectionnes)
 
         st.divider()
         st.subheader("Informations client")
@@ -544,7 +552,7 @@ if tab_choice == "💰 Enregistrer Vente":
 
         if st.button("➕ Ajouter au panier"):
             if (
-                not vendeur.strip()
+                not vendeurs_selectionnes
                 or not client_nom.strip()
                 or not client_tel.strip()
                 or not client_adresse.strip()
@@ -565,7 +573,7 @@ if tab_choice == "💰 Enregistrer Vente":
                         "Nom": client_nom.strip(),
                         "Téléphone": client_tel.strip(),
                         "Adresse": client_adresse.strip(),
-                        "Vendeur": vendeur.strip(),
+                        "Vendeur": vendeur,
                         "Date prévue de livraison": date_prevue_livraison.strftime("%Y-%m-%d"),
                     }
                 )
