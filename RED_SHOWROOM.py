@@ -126,8 +126,8 @@ def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=Non
     return output
 
 
-def generate_pdf(panier, client_info, invoice_number=None):
-    """Génère une facture ou un bon de vente PDF."""
+def generate_pdf(panier, client_info, sale_number=None):
+    """Génère le bon de vente PDF avec son numéro propre."""
     pdf = FPDF()
     pdf.add_page()
 
@@ -136,14 +136,14 @@ def generate_pdf(panier, client_info, invoice_number=None):
 
     pdf.ln(5)
     pdf.set_font("Arial", "B", 14)
-    title = "FACTURE" if invoice_number else "BON DE VENTE"
-    pdf.cell(190, 10, title, ln=True, align="C")
+    pdf.cell(190, 10, "BON DE VENTE", ln=True, align="C")
 
     pdf.set_font("Arial", size=10)
     pdf.cell(190, 8, f"Date : {datetime.now().strftime('%d/%m/%Y')}", ln=True)
-
-    if invoice_number:
-        pdf.cell(190, 8, f"Facture N° : {invoice_number}", ln=True)
+    if sale_number:
+        pdf.set_font("Arial", "B", 11)
+        pdf.cell(190, 9, f"Numero du bon de vente : {sale_number}", ln=True)
+        pdf.set_font("Arial", size=10)
 
     pdf.cell(190, 8, f"Client : {client_info['Nom']}", ln=True)
     pdf.cell(190, 8, f"Téléphone : {client_info['Téléphone']}", ln=True)
@@ -242,7 +242,7 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
     </style></head><body><button class="print-btn" onclick="window.print()">🖨️ Imprimer ce document</button>
     <main class="page"><header class="top"><div class="brand">NORTH AFRICA ELECTRONICS</div>
     <div class="doc-title">{esc(title)}</div></header>
-    <div class="meta"><span>Référence : {esc(str(reference or '—'))}</span>
+    <div class="meta"><span>{'Numéro du bon de versement' if receipt else 'Numéro du bon de vente'} : <b>{esc(str(reference or '—'))}</b></span>
     <span>Date : {datetime.now().strftime('%d/%m/%Y')}</span></div>
     <section class="client"><h3>INFORMATIONS CLIENT</h3>
     <p><b>Nom :</b> {esc(str(client_info.get('Nom','')))}</p>
@@ -565,7 +565,7 @@ elif tab_choice == "💰 Enregistrer Vente":
             bon_vente_pdf = generate_pdf(
                 documents["panier"],
                 documents["client"],
-                None,  # Toujours produire un BON DE VENTE, pas une facture.
+                documents["numero_facture"],
             )
 
             col_doc1, col_doc2 = st.columns(2)
@@ -573,7 +573,7 @@ elif tab_choice == "💰 Enregistrer Vente":
                 st.download_button(
                     "📄 Télécharger le bon de vente",
                     data=bon_vente_pdf,
-                    file_name=f"bon_vente_{documents['date_fichier']}.pdf",
+                    file_name=f"bon_vente_{documents['numero_facture'].replace('/', '-')}.pdf",
                     mime="application/pdf",
                     key="download_sale_document_persistent",
                     use_container_width=True,
