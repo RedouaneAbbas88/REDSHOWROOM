@@ -62,7 +62,7 @@ def append_row(sheet_name, row):
 
 PAYMENT_HEADERS = [
     "Référence paiement", "Référence vente", "Client", "Téléphone",
-    "Date paiement", "Montant", "Mode paiement", "Commentaire", "Enregistré par"
+    "Date paiement", "Montant", "Commentaire", "Enregistré par"
 ]
 
 def get_payments_worksheet():
@@ -97,13 +97,13 @@ def payment_rows_for_invoice(invoice_ref):
     except Exception:
         return pd.DataFrame(columns=PAYMENT_HEADERS)
 
-def append_payment(invoice_ref, client_name, phone, amount, method, comment, payment_date=None):
+def append_payment(invoice_ref, client_name, phone, amount, comment, payment_date=None):
     ws = get_payments_worksheet()
     payment_ref = generate_reference("VER")
     ws.append_row([
         payment_ref, str(invoice_ref), str(client_name), str(phone),
         payment_date or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        int(amount), str(method), str(comment), "Showroom"
+        int(amount), str(comment), "Showroom"
     ], value_input_option="USER_ENTERED")
     load_sheet.clear()
     return payment_ref
@@ -223,12 +223,18 @@ def generate_pdf(panier, client_info, sale_number=None):
 
     remise_globale = sum(to_number(item.get("Remise globale", 0)) for item in panier)
     total_net = max(total_global - remise_globale, 0)
+    montant_verse = sum(to_number(item.get("Payé", 0)) for item in panier)
+    reste_a_payer = max(total_net - montant_verse, 0)
 
     pdf.set_font("Arial", "B", 10)
     pdf.cell(145, 10, "MONTANT AVANT REMISE", border=1)
     pdf.cell(45, 10, f"{total_global:,.2f} DA", border=1, ln=True, align="R")
     pdf.cell(145, 10, "NET A PAYER APRES REMISE", border=1)
     pdf.cell(45, 10, f"{total_net:,.2f} DA", border=1, ln=True, align="R")
+    pdf.cell(145, 10, "MONTANT DEJA VERSE", border=1)
+    pdf.cell(45, 10, f"{montant_verse:,.2f} DA", border=1, ln=True, align="R")
+    pdf.cell(145, 10, "RESTE A PAYER", border=1)
+    pdf.cell(45, 10, f"{reste_a_payer:,.2f} DA", border=1, ln=True, align="R")
 
     # FPDF 1.x retourne une chaîne ; FPDF 2.x retourne des octets.
     output = pdf.output(dest="S")
@@ -245,6 +251,7 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
     remise_globale = sum(to_number(item.get("Remise globale", 0)) for item in panier)
     total_net = max(total - remise_globale, 0)
     paid = sum(to_number(item.get("Payé", 0)) for item in panier)
+    remaining = max(total_net - paid, 0)
     rows = ""
     if not receipt:
         for item in panier:
@@ -275,7 +282,10 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
           <p>Montant avant remise : <b>{total:,.0f} DA</b></p>
         </div>
         <div class="total-line">NET À PAYER APRÈS REMISE : <strong>{total_net:,.0f} DA</strong></div>
-        <div class="totals"><p>Montant encaissé : <b>{paid:,.0f} DA</b></p></div>"""
+        <div class="totals">
+          <p>Montant versé : <b>{paid:,.0f} DA</b></p>
+          <p>Reste à payer : <b>{remaining:,.0f} DA</b></p>
+        </div>"""
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
       body{{font-family:Arial,sans-serif;color:#1f2937;margin:0;background:#eef2f7}}
       .page{{width:190mm;min-height:260mm;margin:18px auto;padding:18mm;background:white;box-sizing:border-box}}
@@ -449,10 +459,6 @@ if tab_choice == "💰 Enregistrer Vente":
             help="Saisir le montant réellement encaissé. Le client peut payer une partie ou la totalité.",
             key="vente_montant_paye",
         )
-        mode_paiement_initial = st.selectbox(
-            "Mode de paiement", ["Espèces", "Virement", "Chèque"],
-            key="vente_mode_paiement_initial",
-        )
         reste = int(total_ttc) - int(montant_paye)
         col_paid, col_balance = st.columns(2)
         col_paid.metric("Montant versé", f"{montant_paye:,.0f} DA")
@@ -624,7 +630,6 @@ if tab_choice == "💰 Enregistrer Vente":
                             st.session_state.panier[0]["Nom"],
                             st.session_state.panier[0]["Téléphone"],
                             total_paye_commande,
-                            st.session_state.get("vente_mode_paiement_initial", "Espèces"),
                             "Acompte encaissé à la création de la vente",
                         )
 
@@ -936,11 +941,10 @@ elif tab_choice == "💳 Paiements clients":
             with st.form("form_nouveau_paiement"):
                 date_paiement = st.date_input("Date du versement", value=datetime.today().date())
                 montant_nouveau = st.number_input(
-                    "Montant reçu aujourd'hui (DA)", min_value=1,
+                    "Montant payé par le client (DA)", min_value=1,
                     max_value=max(int(commande["Reste"]), 1),
-                    value=max(1, min(1000, int(commande["Reste"]))), step=1000
+                    value=max(1, int(commande["Reste"])), step=1000
                 )
-                mode_nouveau = st.selectbox("Mode de paiement", ["Espèces", "Virement", "Chèque"])
                 commentaire_nouveau = st.text_input(
                     "Commentaire", placeholder="Ex. : règlement du solde à la livraison"
                 )
@@ -956,14 +960,14 @@ elif tab_choice == "💳 Paiements clients":
                     if historique.empty and commande["Déjà payé"] > 0:
                         append_payment(
                             ref_selectionnee, commande["Client"], commande["Téléphone"],
-                            commande["Déjà payé"], "Non précisé",
+                            commande["Déjà payé"],
                             "Reprise de l'acompte initial d'une vente antérieure"
                         )
 
                     date_str = date_paiement.strftime("%Y-%m-%d")
                     ref_versement = append_payment(
                         ref_selectionnee, commande["Client"], commande["Téléphone"],
-                        int(montant_nouveau), mode_nouveau,
+                        int(montant_nouveau),
                         commentaire_nouveau.strip() or "Versement client", date_str
                     )
 
@@ -979,10 +983,19 @@ elif tab_choice == "💳 Paiements clients":
                     idx_balance = headers.index("Reste") + 1 if "Reste" in headers else None
                     total_paid = commande["Déjà payé"] + int(montant_nouveau)
                     new_balance = max(commande["Net à payer"] - total_paid, 0)
-                    if matching_rows and idx_paid and idx_balance:
-                        for pos, row_num in enumerate(matching_rows):
-                            ws.update_cell(row_num, idx_paid, total_paid if pos == 0 else 0)
-                            ws.update_cell(row_num, idx_balance, new_balance if pos == 0 else 0)
+                    if not matching_rows:
+                        raise ValueError(
+                            "Le paiement a été enregistré dans l'historique, mais la commande "
+                            "correspondante est introuvable dans la feuille Ventes."
+                        )
+                    if not idx_paid or not idx_balance:
+                        raise ValueError(
+                            "Les colonnes « Payé » et/ou « Reste » sont introuvables dans la feuille Ventes."
+                        )
+                    for pos, row_num in enumerate(matching_rows):
+                        ws.update_cell(row_num, idx_paid, total_paid if pos == 0 else 0)
+                        ws.update_cell(row_num, idx_balance, new_balance if pos == 0 else 0)
+                    load_sheet.clear()
 
                     client_doc = {
                         "Nom": commande["Client"], "Téléphone": commande["Téléphone"],
@@ -998,7 +1011,7 @@ elif tab_choice == "💳 Paiements clients":
                         "numero": ref_versement, "vente": ref_selectionnee,
                         "client": client_doc, "panier": basket_receipt,
                         "montant": int(montant_nouveau), "date": date_str,
-                        "mode": mode_nouveau, "reste": new_balance
+                        "reste": new_balance
                     }
                     st.success(f"Versement enregistré. Référence du reçu : {ref_versement}")
                     st.rerun()
@@ -1027,7 +1040,7 @@ elif tab_choice == "💳 Paiements clients":
             st.subheader("Reçu du dernier versement")
             st.caption(
                 f"Vente : {dernier_recu['vente']} · Date : {dernier_recu['date']} · "
-                f"Mode : {dernier_recu['mode']} · Reste après versement : {dernier_recu['reste']:,.0f} DA"
+                f"Reste après versement : {dernier_recu['reste']:,.0f} DA"
             )
             pdf_recu = generate_receipt_pdf(
                 dernier_recu["panier"], dernier_recu["client"],
