@@ -60,6 +60,37 @@ def append_row(sheet_name, row):
     load_sheet.clear()
 
 
+def ensure_ventes_headers(ws):
+    """Garantit les colonnes nécessaires dans Ventes sans écraser les données."""
+    headers = ws.row_values(1)
+    if not headers:
+        raise ValueError("La première ligne de la feuille Ventes doit contenir les en-têtes.")
+
+    # Si une ancienne version utilisait un intitulé proche, on le normalise
+    # pour que l'onglet Paiements retrouve exactement la colonne attendue.
+    if "Numéro de facture" not in headers:
+        idx = next((i for i, h in enumerate(headers)
+                    if "facture" in str(h).strip().lower()
+                    or "référence" in str(h).strip().lower()
+                    or "reference" in str(h).strip().lower()), None)
+        if idx is not None:
+            ws.update_cell(1, idx + 1, "Numéro de facture")
+            headers[idx] = "Numéro de facture"
+        else:
+            headers.append("Numéro de facture")
+            if len(headers) > ws.col_count:
+                ws.add_cols(len(headers) - ws.col_count)
+            ws.update_cell(1, len(headers), "Numéro de facture")
+
+    for required in ["Date prévue de livraison"]:
+        if required not in headers:
+            headers.append(required)
+            if len(headers) > ws.col_count:
+                ws.add_cols(len(headers) - ws.col_count)
+            ws.update_cell(1, len(headers), required)
+    return headers
+
+
 PAYMENT_HEADERS = [
     "Référence paiement", "Référence vente", "Client", "Téléphone",
     "Date paiement", "Montant", "Commentaire", "Enregistré par"
@@ -100,11 +131,21 @@ def payment_rows_for_invoice(invoice_ref):
 def append_payment(invoice_ref, client_name, phone, amount, comment, payment_date=None):
     ws = get_payments_worksheet()
     payment_ref = generate_reference("VER")
-    ws.append_row([
-        payment_ref, str(invoice_ref), str(client_name), str(phone),
-        payment_date or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        int(amount), str(comment), "Showroom"
-    ], value_input_option="USER_ENTERED")
+    values = {
+        "Référence paiement": payment_ref,
+        "Référence vente": str(invoice_ref),
+        "Client": str(client_name),
+        "Téléphone": str(phone),
+        "Date paiement": payment_date or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "Montant": int(amount),
+        "Commentaire": str(comment),
+        "Enregistré par": "Showroom",
+    }
+    # Écriture par nom de colonne : compatible avec les anciennes feuilles
+    # Paiements qui contiennent encore une colonne obsolète « Mode paiement ».
+    headers = ws.row_values(1)
+    row = [values.get(header, "") for header in headers]
+    ws.append_row(row, value_input_option="USER_ENTERED")
     load_sheet.clear()
     return payment_ref
 
@@ -449,6 +490,12 @@ if tab_choice == "💰 Enregistrer Vente":
         client_nom = st.text_input("Nom du client *", key="vente_client_nom")
         client_tel = st.text_input("Contact téléphone *", key="vente_client_tel")
         client_adresse = st.text_input("Adresse *", key="vente_client_adresse")
+        date_prevue_livraison = st.date_input(
+            "Date prévue de livraison",
+            value=datetime.today().date(),
+            key="vente_date_prevue_livraison",
+            help="Date souhaitée ou convenue avec le client pour la livraison."
+        )
 
         montant_paye = st.number_input(
             "Montant versé par le client (DA)",
@@ -488,6 +535,7 @@ if tab_choice == "💰 Enregistrer Vente":
                         "Téléphone": client_tel.strip(),
                         "Adresse": client_adresse.strip(),
                         "Vendeur": vendeur.strip(),
+                        "Date prévue de livraison": date_prevue_livraison.strftime("%Y-%m-%d"),
                     }
                 )
                 st.success("Produit ajouté au panier.")
@@ -555,22 +603,8 @@ if tab_choice == "💰 Enregistrer Vente":
                     date_reference = datetime.now().strftime("%Y%m%d")
                     prefixe_reference = f"BV-{date_reference}-"
                     worksheet_ventes = spreadsheet.worksheet("Ventes")
-                    entetes = worksheet_ventes.row_values(1)
-
-                    # Repérer la colonne de référence même si l'intitulé comporte
-                    # une petite variation (accents, espaces ou libellé).
-                    colonne_reference = None
-                    for index, entete in enumerate(entetes, start=1):
-                        entete_normalise = str(entete).strip().lower()
-                        if "facture" in entete_normalise or "référence" in entete_normalise or "reference" in entete_normalise:
-                            colonne_reference = index
-                            break
-
-                    if colonne_reference is None:
-                        raise ValueError(
-                            "Colonne du numéro de facture introuvable dans la feuille Ventes. "
-                            "Vérifie l'en-tête de la colonne contenant BV-AAAA MM JJ-XXX."
-                        )
+                    entetes = ensure_ventes_headers(worksheet_ventes)
+                    colonne_reference = entetes.index("Numéro de facture") + 1
 
                     # col_values() relit les valeurs actuelles de la colonne directement
                     # depuis Google Sheets, contrairement à load_sheet() qui est en cache.
@@ -603,26 +637,31 @@ if tab_choice == "💰 Enregistrer Vente":
                         # pour éviter de compter plusieurs fois la remise dans l'archive.
                         reste_ligne = int(net_commande - total_paye_commande) if index_item == 0 else 0
                         remise_ligne = remise_globale if index_item == 0 else 0
-                        row = [
-                            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                            item["Nom"],
-                            "",  # Ancienne colonne Email conservée pour respecter la structure Google Sheets
-                            item["Téléphone"],
-                            "",  # Ancienne colonne RC
-                            "",  # Ancienne colonne NIF
-                            "",  # Ancienne colonne ART
-                            item["Adresse"],
-                            item["Produit"],
-                            item["Quantité"],
-                            item["Prix"],
-                            item["Total TTC"],
-                            item["Payé"],
-                            reste_ligne,
-                            prochain_num,
-                            item["Vendeur"],
-                            remise_ligne,
-                        ]
-                        append_row("Ventes", row)
+                        valeurs_vente = {
+                            "Date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "Nom": item["Nom"],
+                            "Email": "",
+                            "Téléphone": item["Téléphone"],
+                            "RC": "",
+                            "NIF": "",
+                            "ART": "",
+                            "Adresse": item["Adresse"],
+                            "Produit": item["Produit"],
+                            "Quantité": item["Quantité"],
+                            "Prix": item["Prix"],
+                            "Total TTC": item["Total TTC"],
+                            "Payé": item["Payé"],
+                            "Reste": reste_ligne,
+                            "Numéro de facture": prochain_num,
+                            "Vendeur": item["Vendeur"],
+                            "Remise globale": remise_ligne,
+                            "Date prévue de livraison": item.get("Date prévue de livraison", ""),
+                        }
+                        # Écrire selon les en-têtes réels de la feuille pour éviter
+                        # tout décalage si des colonnes supplémentaires existent.
+                        headers_actuels = worksheet_ventes.row_values(1)
+                        row = [valeurs_vente.get(h, "") for h in headers_actuels]
+                        worksheet_ventes.append_row(row, value_input_option="USER_ENTERED")
 
                     if total_paye_commande > 0:
                         append_payment(
@@ -863,6 +902,15 @@ elif tab_choice == "💳 Paiements clients":
     st.header("💳 Paiements clients")
     st.caption("Enregistrez les acomptes et les règlements à la livraison. Chaque versement est conservé séparément.")
 
+    # Corriger automatiquement les en-têtes manquants/anciens avant de charger
+    # les ventes : la colonne Numéro de facture est indispensable aux règlements.
+    try:
+        ensure_ventes_headers(spreadsheet.worksheet("Ventes"))
+        load_sheet.clear()
+    except Exception as e:
+        st.error(f"Impossible de vérifier les colonnes de la feuille Ventes : {e}")
+        st.stop()
+
     df_ventes_paiement = load_sheet("Ventes")
     if df_ventes_paiement.empty:
         st.info("Aucune vente enregistrée.")
@@ -894,6 +942,7 @@ elif tab_choice == "💳 Paiements clients":
                 "Adresse": str(premiere.get("Adresse", "")),
                 "Vendeur": str(premiere.get("Vendeur", "")),
                 "Date": str(premiere.get("Date", "")),
+                "Date prévue de livraison": str(premiere.get("Date prévue de livraison", "")),
                 "Total brut": brut, "Remise": remise, "Net à payer": net,
                 "Déjà payé": deja_paye, "Reste": max(net - deja_paye, 0),
             })
