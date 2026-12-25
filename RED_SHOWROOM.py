@@ -391,52 +391,9 @@ tab_choice = st.radio("Choisir un onglet", tabs, horizontal=True)
 
 
 # =====================================================
-# ONGLET 1 — AJOUT STOCK
-# =====================================================
-if tab_choice == "💰 Enregistrer Vente":
-    st.header("Ajouter du stock")
-
-    if produits_dispo:
-        with st.form("form_stock"):
-            produit = st.selectbox("Produit *", produits_dispo)
-
-            prix_achat = 0.0
-            if (
-                not df_produits.empty
-                and "Prix unitaire" in df_produits.columns
-            ):
-                lignes = df_produits.loc[df_produits["Produit"].astype(str) == produit]
-                if not lignes.empty:
-                    prix_achat = to_number(lignes.iloc[0]["Prix unitaire"])
-
-            st.number_input(
-                "Prix d'achat unitaire (DA)",
-                min_value=0.0,
-                value=float(prix_achat),
-                step=100.0,
-                disabled=True,
-            )
-            quantite = st.number_input("Quantité achetée", min_value=1, step=1)
-            submit_stock = st.form_submit_button("Ajouter au stock")
-
-        if submit_stock:
-            try:
-                row = [
-                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    produit,
-                    int(quantite),
-                    float(prix_achat),
-                ]
-                append_row("Stock", row)
-                st.success("Stock ajouté avec succès.")
-            except Exception as e:
-                st.error(f"Erreur lors de l'ajout du stock : {e}")
-
-
-# =====================================================
 # ONGLET 2 — ENREGISTRER UNE VENTE
 # =====================================================
-elif tab_choice == "__LEGACY_SALES_BRANCH__":
+if tab_choice == "💰 Enregistrer Vente":
     st.header("Enregistrer une vente")
 
     if produits_dispo:
