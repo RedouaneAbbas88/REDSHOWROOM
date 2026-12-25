@@ -72,6 +72,59 @@ def to_number(value, default=0):
         return default
 
 
+def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=None):
+    """Génère un reçu PDF séparé pour le montant effectivement versé."""
+    pdf = FPDF()
+    pdf.add_page()
+
+    total_vente = sum(item["Total TTC"] for item in panier)
+    total_verse = sum(item["Payé"] for item in panier)
+    reste_a_payer = sum(item["Reste"] for item in panier)
+
+    pdf.set_font("Arial", "B", 16)
+    pdf.cell(190, 10, "NORTH AFRICA ELECTRONICS", ln=True, align="C")
+    pdf.ln(8)
+
+    pdf.set_font("Arial", "B", 15)
+    pdf.cell(190, 10, "RECU DE VERSEMENT", ln=True, align="C")
+    pdf.ln(5)
+
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 8, f"Numero du recu : {receipt_number}", ln=True)
+    pdf.cell(190, 8, f"Date : {datetime.now().strftime('%d/%m/%Y a %H:%M')}", ln=True)
+    if invoice_number:
+        pdf.cell(190, 8, f"Facture associee : {invoice_number}", ln=True)
+
+    pdf.ln(5)
+    pdf.set_font("Arial", "B", 11)
+    pdf.cell(190, 8, "Informations client", ln=True)
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 8, f"Nom : {client_info['Nom']}", ln=True)
+    pdf.cell(190, 8, f"Telephone : {client_info['Téléphone']}", ln=True)
+    if client_info.get("Adresse"):
+        pdf.multi_cell(190, 8, f"Adresse : {client_info['Adresse']}")
+
+    pdf.ln(5)
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 9, f"Montant total de la vente : {total_vente:,.0f} DA", ln=True)
+    pdf.set_font("Arial", "B", 13)
+    pdf.cell(190, 11, f"MONTANT VERSE : {total_verse:,.0f} DA", border=1, ln=True, align="C")
+    pdf.set_font("Arial", size=11)
+    pdf.cell(190, 9, f"Reste a payer : {reste_a_payer:,.0f} DA", ln=True)
+
+    pdf.ln(18)
+    pdf.cell(95, 10, "Signature du client", align="C")
+    pdf.cell(95, 10, "Cachet et signature", ln=True, align="C")
+    pdf.ln(20)
+    pdf.cell(95, 10, "________________________", align="C")
+    pdf.cell(95, 10, "________________________", ln=True, align="C")
+
+    output = pdf.output(dest="S")
+    if isinstance(output, str):
+        output = output.encode("latin-1")
+    return output
+
+
 def generate_pdf(panier, client_info, invoice_number=None):
     """Génère une facture ou un bon de vente PDF."""
     pdf = FPDF()
@@ -272,6 +325,7 @@ elif tab_choice == "💰 Enregistrer Vente":
         st.warning(f"Reste à payer : {reste:,.0f} DA")
 
         generer_facture = st.checkbox("Générer une facture PDF")
+        generer_recu = st.checkbox("Imprimer le reçu de versement (si un montant est payé)")
 
         if st.button("➕ Ajouter au panier"):
             if not client_nom.strip() or not client_tel.strip():
@@ -383,11 +437,31 @@ elif tab_choice == "💰 Enregistrer Vente":
                     st.success("Vente enregistrée avec succès.")
 
                     st.download_button(
-                        "📄 Télécharger le document PDF",
+                        "📄 Télécharger la facture / le bon de vente",
                         data=pdf_bytes,
                         file_name=filename,
                         mime="application/pdf",
+                        key="download_sale_document",
                     )
+
+                    total_verse = sum(item["Payé"] for item in st.session_state.panier)
+                    if generer_recu and total_verse > 0:
+                        numero_recu = generate_reference("VER")
+                        recu_bytes = generate_receipt_pdf(
+                            st.session_state.panier,
+                            client_info,
+                            numero_recu,
+                            prochain_num if generer_facture else None,
+                        )
+                        st.download_button(
+                            "🧾 Télécharger le reçu de versement",
+                            data=recu_bytes,
+                            file_name=f"recu_versement_{numero_recu}.pdf",
+                            mime="application/pdf",
+                            key="download_payment_receipt",
+                        )
+                    elif generer_recu and total_verse <= 0:
+                        st.info("Aucun reçu généré : aucun montant n'a été versé.")
 
                     st.session_state.panier = []
                     load_sheet.clear()
