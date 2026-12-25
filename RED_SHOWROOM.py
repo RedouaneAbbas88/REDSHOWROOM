@@ -1,9 +1,11 @@
 import io
+import html as html_lib
 from datetime import datetime
 
 import gspread
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from fpdf import FPDF
 from google.oauth2.service_account import Credentials
 
@@ -182,6 +184,81 @@ def generate_pdf(panier, client_info, invoice_number=None):
     return output
 
 
+
+def build_print_html(title, client_info, panier, receipt=False, reference=""):
+    """Construit une version HTML A4 avec un bouton d'impression du document."""
+    esc = html_lib.escape
+    total = sum(to_number(item.get("Total TTC", 0)) for item in panier)
+    paid = sum(to_number(item.get("Payé", 0)) for item in panier)
+    remaining = sum(to_number(item.get("Reste", 0)) for item in panier)
+    rows = ""
+    if not receipt:
+        for item in panier:
+            qty = to_number(item.get("Quantité", 0))
+            line_total = to_number(item.get("Total TTC", 0))
+            unit = line_total / qty if qty else 0
+            rows += (
+                "<tr>"
+                f"<td>{esc(str(item.get('Produit', '')))}</td>"
+                f"<td class='center'>{qty:g}</td>"
+                f"<td class='right'>{unit:,.2f} DA</td>"
+                f"<td class='right'>{line_total:,.2f} DA</td>"
+                "</tr>"
+            )
+    if receipt:
+        body = f"""
+        <div class="amount-box"><span>MONTANT VERSE</span>
+        <strong>{paid:,.0f} DA</strong></div>
+        <div class="totals">
+          <p>Montant total de la vente : <b>{total:,.0f} DA</b></p>
+          <p>Reste à payer : <b>{remaining:,.0f} DA</b></p>
+        </div>"""
+    else:
+        body = f"""
+        <table><thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire TTC</th><th>Total TTC</th></tr></thead>
+        <tbody>{rows}</tbody></table>
+        <div class="total-line">TOTAL TTC : <strong>{total:,.0f} DA</strong></div>
+        <div class="totals"><p>Montant versé : <b>{paid:,.0f} DA</b></p>
+        <p>Reste à payer : <b>{remaining:,.0f} DA</b></p></div>"""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
+      body{{font-family:Arial,sans-serif;color:#1f2937;margin:0;background:#eef2f7}}
+      .page{{width:190mm;min-height:260mm;margin:18px auto;padding:18mm;background:white;box-sizing:border-box}}
+      .top{{background:#142b4a;color:white;padding:22px 25px;border-radius:8px}}
+      .brand{{font-size:20px;font-weight:700;letter-spacing:1px}}
+      .doc-title{{font-size:24px;font-weight:700;margin-top:16px}}
+      .meta{{display:flex;justify-content:space-between;margin:18px 0;color:#536174;font-size:13px}}
+      .client{{border:1px solid #d8e0ea;border-radius:7px;padding:14px 17px;margin:18px 0}}
+      .client h3{{margin:0 0 9px;color:#142b4a;font-size:14px}}
+      .client p{{margin:5px 0;font-size:13px}}
+      table{{width:100%;border-collapse:collapse;margin-top:25px;font-size:12px}}
+      th{{background:#eaf0f7;color:#142b4a;text-align:left;padding:11px 9px}}
+      td{{border-bottom:1px solid #e1e7ef;padding:11px 9px}}
+      .center{{text-align:center}} .right{{text-align:right}}
+      .total-line{{text-align:right;background:#142b4a;color:white;padding:15px;margin-top:15px;border-radius:5px}}
+      .total-line strong{{font-size:18px;margin-left:15px}}
+      .amount-box{{margin:35px 0 20px;background:#edf4fb;border:1px solid #cbd9e8;border-radius:8px;text-align:center;padding:25px}}
+      .amount-box span{{display:block;color:#536174;font-size:13px;font-weight:700}}
+      .amount-box strong{{display:block;color:#142b4a;font-size:28px;margin-top:12px}}
+      .totals{{text-align:right;margin-top:18px;font-size:13px}}
+      .signatures{{display:flex;justify-content:space-between;margin-top:75px;font-size:12px;text-align:center}}
+      .signatures div{{width:42%;border-top:1px solid #8793a3;padding-top:10px}}
+      .print-btn{{display:block;margin:16px auto;padding:11px 22px;border:0;border-radius:6px;background:#1769aa;color:white;font-size:14px;cursor:pointer}}
+      @media print{{body{{background:white}}.page{{margin:0;width:auto;min-height:auto;padding:0}}.print-btn{{display:none}}}}
+    </style></head><body><button class="print-btn" onclick="window.print()">🖨️ Imprimer ce document</button>
+    <main class="page"><header class="top"><div class="brand">NORTH AFRICA ELECTRONICS</div>
+    <div class="doc-title">{esc(title)}</div></header>
+    <div class="meta"><span>Référence : {esc(str(reference or '—'))}</span>
+    <span>Date : {datetime.now().strftime('%d/%m/%Y')}</span></div>
+    <section class="client"><h3>INFORMATIONS CLIENT</h3>
+    <p><b>Nom :</b> {esc(str(client_info.get('Nom','')))}</p>
+    <p><b>Téléphone :</b> {esc(str(client_info.get('Téléphone','')))}</p>
+    <p><b>Adresse :</b> {esc(str(client_info.get('Adresse','')))}</p>
+    <p><b>Conseiller vendeur :</b> {esc(str(client_info.get('Vendeur','')))}</p></section>
+    {body}
+    <div class="signatures"><div>Signature du client</div><div>Cachet et signature</div></div>
+    </main></body></html>"""
+
+
 # =====================================================
 # DONNÉES PRODUITS
 # =====================================================
@@ -243,6 +320,7 @@ tabs = [
     "💰 Enregistrer Vente",
     "📦 État Stock",
     "📄 Historique Ventes",
+    "🗂️ Archive clients",
     "💳 Paiements partiels",
     "🧾 Charges quotidiennes",
 ]
@@ -506,6 +584,11 @@ elif tab_choice == "💰 Enregistrer Vente":
                     key="download_sale_document_persistent",
                     use_container_width=True,
                 )
+                if st.button("🖨️ Imprimer le bon de vente", key="print_latest_sale", use_container_width=True):
+                    st.session_state["latest_print_html"] = build_print_html(
+                        "BON DE VENTE", documents["client"], documents["panier"],
+                        receipt=False, reference=documents["numero_facture"]
+                    )
 
             with col_doc2:
                 if documents["total_verse"] > 0:
@@ -523,11 +606,20 @@ elif tab_choice == "💰 Enregistrer Vente":
                         key="download_payment_receipt_persistent",
                         use_container_width=True,
                     )
+                    if st.button("🖨️ Imprimer le bon de versement", key="print_latest_receipt", use_container_width=True):
+                        st.session_state["latest_print_html"] = build_print_html(
+                            "BON DE VERSEMENT", documents["client"], documents["panier"],
+                            receipt=True, reference=documents["numero_recu"]
+                        )
                 else:
                     st.info(
                         "Aucun bon de versement : aucun montant n'a été payé "
                         "pour cette vente."
                     )
+
+            if st.session_state.get("latest_print_html"):
+                st.subheader("Aperçu du document à imprimer")
+                components.html(st.session_state["latest_print_html"], height=850, scrolling=True)
 
 
 # =====================================================
@@ -574,6 +666,115 @@ elif tab_choice == "📦 État Stock":
             resultat = stock[["Produit", "Quantité", "Stock restant"]]
 
         st.dataframe(resultat, use_container_width=True, hide_index=True)
+
+
+# =====================================================
+# ONGLET — ARCHIVE CLIENTS ET IMPRESSION DES DOCUMENTS
+# =====================================================
+elif tab_choice == "🗂️ Archive clients":
+    st.header("🗂️ Archive clients")
+    st.caption("Retrouvez les clients et réimprimez les bons de vente et de versement de chaque commande.")
+
+    df_archive = load_sheet("Ventes")
+    if df_archive.empty:
+        st.info("Aucune vente enregistrée pour le moment.")
+    elif "Nom" not in df_archive.columns:
+        st.error("La feuille « Ventes » doit contenir une colonne « Nom ».")
+    else:
+        archive = df_archive.copy()
+        for col in ["Nom", "Téléphone", "Adresse", "Produit", "Vendeur"]:
+            if col not in archive.columns:
+                archive[col] = ""
+        archive["Nom"] = archive["Nom"].fillna("").astype(str)
+        archive["Téléphone"] = archive["Téléphone"].fillna("").astype(str)
+        archive = archive[(archive["Nom"].str.strip() != "")]
+
+        if archive.empty:
+            st.info("Aucun client trouvé dans l'historique.")
+        else:
+            clients = archive[["Nom", "Téléphone"]].drop_duplicates()
+            clients = clients.sort_values(["Nom", "Téléphone"])
+            options_clients = {
+                f"{r['Nom']} — {r['Téléphone']}": (r["Nom"], r["Téléphone"])
+                for _, r in clients.iterrows()
+            }
+            selected_client = st.selectbox("Rechercher / sélectionner un client", list(options_clients.keys()))
+            nom_client, tel_client = options_clients[selected_client]
+            ventes_client = archive[
+                (archive["Nom"] == nom_client) &
+                (archive["Téléphone"] == tel_client)
+            ].copy()
+
+            st.subheader(f"Historique de {nom_client}")
+            st.caption(f"{len(ventes_client)} ligne(s) de vente enregistrée(s).")
+
+            # Une commande correspond à un numéro de facture commun à ses lignes produits.
+            invoice_col = "Numéro de facture" if "Numéro de facture" in ventes_client.columns else None
+            if invoice_col:
+                ventes_client["_commande"] = ventes_client[invoice_col].fillna("").astype(str)
+                ventes_client.loc[ventes_client["_commande"].str.strip() == "", "_commande"] = (
+                    ventes_client.loc[ventes_client["_commande"].str.strip() == "", "Date"].astype(str)
+                    if "Date" in ventes_client.columns else "Commande sans référence"
+                )
+            else:
+                ventes_client["_commande"] = (
+                    ventes_client["Date"].astype(str) if "Date" in ventes_client.columns
+                    else ventes_client.index.astype(str)
+                )
+
+            if "Date" in ventes_client.columns:
+                ventes_client = ventes_client.sort_values("Date", ascending=False)
+
+            for idx, (commande_ref, lignes) in enumerate(ventes_client.groupby("_commande", sort=False)):
+                premiere = lignes.iloc[0]
+                date_cmd = str(premiere.get("Date", ""))
+                total_cmd = sum(to_number(v) for v in lignes.get("Total TTC", pd.Series(dtype=float)))
+                paye_cmd = sum(to_number(v) for v in lignes.get("Payé", pd.Series(dtype=float)))
+                reste_cmd = sum(to_number(v) for v in lignes.get("Reste", pd.Series(dtype=float)))
+                with st.container(border=True):
+                    st.markdown(f"**Commande : {commande_ref}**")
+                    st.caption(f"Date : {date_cmd} · {len(lignes)} produit(s)")
+                    c1, c2, c3 = st.columns(3)
+                    c1.metric("Total TTC", f"{total_cmd:,.0f} DA")
+                    c2.metric("Versé", f"{paye_cmd:,.0f} DA")
+                    c3.metric("Reste", f"{reste_cmd:,.0f} DA")
+
+                    panier_archive = []
+                    for _, ligne in lignes.iterrows():
+                        panier_archive.append({
+                            "Produit": str(ligne.get("Produit", "")),
+                            "Quantité": to_number(ligne.get("Quantité", 0)),
+                            "Total TTC": to_number(ligne.get("Total TTC", 0)),
+                            "Payé": to_number(ligne.get("Payé", 0)),
+                            "Reste": to_number(ligne.get("Reste", 0)),
+                        })
+                    client_archive = {
+                        "Nom": nom_client,
+                        "Téléphone": tel_client,
+                        "Adresse": str(premiere.get("Adresse", "")),
+                        "Vendeur": str(premiere.get("Vendeur", "")),
+                    }
+                    col_sale, col_receipt = st.columns(2)
+                    with col_sale:
+                        if st.button("🖨️ Imprimer bon de vente", key=f"print_sale_archive_{idx}", use_container_width=True):
+                            st.session_state["archive_print_html"] = build_print_html(
+                                "BON DE VENTE", client_archive, panier_archive,
+                                receipt=False, reference=str(commande_ref)
+                            )
+                    with col_receipt:
+                        if paye_cmd > 0:
+                            if st.button("🖨️ Imprimer bon de versement", key=f"print_receipt_archive_{idx}", use_container_width=True):
+                                st.session_state["archive_print_html"] = build_print_html(
+                                    "BON DE VERSEMENT", client_archive, panier_archive,
+                                    receipt=True, reference=str(commande_ref)
+                                )
+                        else:
+                            st.button("Bon de versement indisponible", key=f"no_receipt_archive_{idx}", disabled=True, use_container_width=True)
+
+            if st.session_state.get("archive_print_html"):
+                st.divider()
+                st.subheader("Aperçu du document à imprimer")
+                components.html(st.session_state["archive_print_html"], height=850, scrolling=True)
 
 
 # =====================================================
