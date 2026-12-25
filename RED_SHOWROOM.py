@@ -14,7 +14,7 @@ from google.oauth2.service_account import Credentials
 # CONFIGURATION STREAMLIT
 # =====================================================
 st.set_page_config(page_title="Showroom Stock & Vente", layout="wide")
-st.title("📊 Gestion Showroom")
+st.title("FPA 2026")
 
 
 # =====================================================
