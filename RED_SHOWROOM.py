@@ -42,13 +42,35 @@ except Exception as e:
 # =====================================================
 # FONCTIONS UTILITAIRES
 # =====================================================
+def get_records_safe(worksheet):
+    """Lit les lignes sans planter si la feuille contient des en-têtes dupliqués."""
+    values = worksheet.get_all_values()
+    if not values:
+        return []
+
+    raw_headers = [str(h).strip() for h in values[0]]
+    headers = []
+    seen = {}
+    for index, header in enumerate(raw_headers):
+        base = header or f"Colonne_{index + 1}"
+        seen[base] = seen.get(base, 0) + 1
+        # Le premier en-tête conserve son nom exact (ex. « Reste »).
+        # Les doublons reçoivent un suffixe pour éviter les collisions.
+        headers.append(base if seen[base] == 1 else f"{base}_{seen[base]}")
+
+    records = []
+    for row in values[1:]:
+        padded = row + [""] * max(0, len(headers) - len(row))
+        records.append({headers[i]: padded[i] for i in range(len(headers))})
+    return records
+
+
 @st.cache_data(ttl=10)
 def load_sheet(sheet_name):
-    """Charge une feuille Google Sheets et retourne un DataFrame."""
+    """Charge une feuille Google Sheets, même si certains en-têtes sont dupliqués."""
     try:
         worksheet = spreadsheet.worksheet(sheet_name)
-        data = worksheet.get_all_records()
-        return pd.DataFrame(data)
+        return pd.DataFrame(get_records_safe(worksheet))
     except Exception as e:
         st.warning(f"Impossible de charger la feuille « {sheet_name} » : {e}")
         return pd.DataFrame()
@@ -118,7 +140,7 @@ def get_payments_worksheet():
 def payment_rows_for_invoice(invoice_ref):
     try:
         ws = get_payments_worksheet()
-        records = ws.get_all_records()
+        records = get_records_safe(ws)
         if not records:
             return pd.DataFrame(columns=PAYMENT_HEADERS)
         df = pd.DataFrame(records)
@@ -1027,7 +1049,7 @@ elif tab_choice == "💳 Paiements clients":
                         # par le nom du client et la date/heure de vente.
                         ws = spreadsheet.worksheet("Ventes")
                         headers = ws.row_values(1)
-                        records = ws.get_all_records()
+                        records = get_records_safe(ws)
                         idx_paid = headers.index("Payé") + 1 if "Payé" in headers else None
                         idx_balance = headers.index("Reste") + 1 if "Reste" in headers else None
                         if not idx_paid or not idx_balance:
