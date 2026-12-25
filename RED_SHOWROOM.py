@@ -630,6 +630,12 @@ if tab_choice == "💰 Enregistrer Vente":
                     "DEVIS", client_devis, panier_devis,
                     receipt=False, reference=reference_devis, is_quote=True
                 )
+                st.session_state["latest_print_is_quote"] = True
+
+            # Afficher le devis directement ici, même si aucune vente n'est enregistrée.
+            if st.session_state.get("latest_print_is_quote"):
+                st.subheader("📄 Aperçu du devis")
+                components.html(st.session_state["latest_print_html"], height=850, scrolling=True)
 
             if annuler_panier:
                 st.session_state.panier = []
