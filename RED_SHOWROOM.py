@@ -618,6 +618,13 @@ elif tab_choice == "💰 Enregistrer Vente":
                     # Sauvegarder une copie de la vente en session pour pouvoir
                     # imprimer/télécharger les documents séparément, sans ressaisir.
                     panier_enregistre = [dict(item) for item in st.session_state.panier]
+
+                    # Injecter la remise globale dans la copie utilisée pour générer
+                    # les documents. Elle est portée une seule fois par la première ligne,
+                    # comme dans Google Sheets, afin que le net = total brut - remise.
+                    for index_doc, ligne_doc in enumerate(panier_enregistre):
+                        ligne_doc["Remise globale"] = remise_globale if index_doc == 0 else 0
+
                     client_info = dict(panier_enregistre[0])
                     total_verse = sum(item["Payé"] for item in panier_enregistre)
 
