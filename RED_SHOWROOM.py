@@ -501,31 +501,40 @@ elif tab_choice == "💰 Enregistrer Vente":
                     # Charger les ventes existantes avant de calculer le prochain numéro.
                     # df_ventes n'est pas défini dans cet onglet : on le récupère ici
                     # directement depuis Google Sheets.
-                    df_ventes = load_sheet("Ventes")
-
-                    # Référence du bon de vente : date + compteur journalier.
-                    # Exemple : BV-20261225-001, puis BV-20261225-002.
+                    # Référence du bon de vente : lecture DIRECTE de Google Sheets
+                    # (sans cache Streamlit), afin de récupérer le dernier numéro réellement enregistré.
                     date_reference = datetime.now().strftime("%Y%m%d")
                     prefixe_reference = f"BV-{date_reference}-"
-                    dernier_num_jour = 0
+                    worksheet_ventes = spreadsheet.worksheet("Ventes")
+                    entetes = worksheet_ventes.row_values(1)
 
-                    if not df_ventes.empty and "Numéro de facture" in df_ventes.columns:
-                        references = (
-                            df_ventes["Numéro de facture"]
-                            .dropna()
-                            .astype(str)
-                            .str.strip()
+                    # Repérer la colonne de référence même si l'intitulé comporte
+                    # une petite variation (accents, espaces ou libellé).
+                    colonne_reference = None
+                    for index, entete in enumerate(entetes, start=1):
+                        entete_normalise = str(entete).strip().lower()
+                        if "facture" in entete_normalise or "référence" in entete_normalise or "reference" in entete_normalise:
+                            colonne_reference = index
+                            break
+
+                    if colonne_reference is None:
+                        raise ValueError(
+                            "Colonne du numéro de facture introuvable dans la feuille Ventes. "
+                            "Vérifie l'en-tête de la colonne contenant BV-AAAA MM JJ-XXX."
                         )
-                        references_jour = references[
-                            references.str.startswith(prefixe_reference)
-                        ]
-                        numeros_jour = pd.to_numeric(
-                            references_jour.str[len(prefixe_reference):],
-                            errors="coerce"
-                        ).dropna()
-                        if not numeros_jour.empty:
-                            dernier_num_jour = int(numeros_jour.max())
 
+                    # col_values() relit les valeurs actuelles de la colonne directement
+                    # depuis Google Sheets, contrairement à load_sheet() qui est en cache.
+                    references_existantes = worksheet_ventes.col_values(colonne_reference)[1:]
+                    numeros_jour = []
+                    for valeur in references_existantes:
+                        valeur = str(valeur).strip()
+                        if valeur.startswith(prefixe_reference):
+                            suffixe = valeur[len(prefixe_reference):].strip()
+                            if suffixe.isdigit():
+                                numeros_jour.append(int(suffixe))
+
+                    dernier_num_jour = max(numeros_jour, default=0)
                     prochain_num = f"{prefixe_reference}{dernier_num_jour + 1:03d}"
 
                     for item in st.session_state.panier:
