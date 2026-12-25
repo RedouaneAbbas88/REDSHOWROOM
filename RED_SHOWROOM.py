@@ -60,6 +60,55 @@ def append_row(sheet_name, row):
     load_sheet.clear()
 
 
+PAYMENT_HEADERS = [
+    "Référence paiement", "Référence vente", "Client", "Téléphone",
+    "Date paiement", "Montant", "Mode paiement", "Commentaire", "Enregistré par"
+]
+
+def get_payments_worksheet():
+    """Crée l'onglet Paiements s'il n'existe pas et vérifie ses en-têtes."""
+    try:
+        ws = spreadsheet.worksheet("Paiements")
+    except Exception:
+        ws = spreadsheet.add_worksheet(title="Paiements", rows=1000, cols=len(PAYMENT_HEADERS))
+    headers = ws.row_values(1)
+    if not headers:
+        ws.append_row(PAYMENT_HEADERS, value_input_option="USER_ENTERED")
+    else:
+        for header in PAYMENT_HEADERS:
+            if header not in headers:
+                next_col = len(headers) + 1
+                if next_col > ws.col_count:
+                    ws.add_cols(next_col - ws.col_count)
+                ws.update_cell(1, next_col, header)
+                headers.append(header)
+    return ws
+
+def payment_rows_for_invoice(invoice_ref):
+    try:
+        ws = get_payments_worksheet()
+        records = ws.get_all_records()
+        if not records:
+            return pd.DataFrame(columns=PAYMENT_HEADERS)
+        df = pd.DataFrame(records)
+        if "Référence vente" not in df.columns:
+            return pd.DataFrame(columns=PAYMENT_HEADERS)
+        return df[df["Référence vente"].astype(str).str.strip() == str(invoice_ref).strip()].copy()
+    except Exception:
+        return pd.DataFrame(columns=PAYMENT_HEADERS)
+
+def append_payment(invoice_ref, client_name, phone, amount, method, comment, payment_date=None):
+    ws = get_payments_worksheet()
+    payment_ref = generate_reference("VER")
+    ws.append_row([
+        payment_ref, str(invoice_ref), str(client_name), str(phone),
+        payment_date or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        int(amount), str(method), str(comment), "Showroom"
+    ], value_input_option="USER_ENTERED")
+    load_sheet.clear()
+    return payment_ref
+
+
 def generate_reference(prefix="CHG"):
     return f"{prefix}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
 
@@ -310,9 +359,6 @@ else:
 if "panier" not in st.session_state:
     st.session_state.panier = []
 
-if "charges_panier" not in st.session_state:
-    st.session_state.charges_panier = []
-
 # Dernière vente enregistrée : les documents restent accessibles après les reruns
 # Streamlit (clic sur télécharger, changement de widget, etc.) dans la même session.
 if "derniere_vente_documents" not in st.session_state:
@@ -336,13 +382,9 @@ def preparer_nouvelle_commande():
 # NAVIGATION
 # =====================================================
 tabs = [
-    "🛒 Ajouter Stock",
     "💰 Enregistrer Vente",
-    "📦 État Stock",
-    "📄 Historique Ventes",
-    "🗂️ Archive clients",
-    "💳 Paiements partiels",
-    "🧾 Charges quotidiennes",
+    "🗂️ Archive des ventes",
+    "💳 Paiements clients",
 ]
 
 tab_choice = st.radio("Choisir un onglet", tabs, horizontal=True)
@@ -351,7 +393,7 @@ tab_choice = st.radio("Choisir un onglet", tabs, horizontal=True)
 # =====================================================
 # ONGLET 1 — AJOUT STOCK
 # =====================================================
-if tab_choice == "🛒 Ajouter Stock":
+if tab_choice == "💰 Enregistrer Vente":
     st.header("Ajouter du stock")
 
     if produits_dispo:
@@ -394,7 +436,7 @@ if tab_choice == "🛒 Ajouter Stock":
 # =====================================================
 # ONGLET 2 — ENREGISTRER UNE VENTE
 # =====================================================
-elif tab_choice == "💰 Enregistrer Vente":
+elif tab_choice == "__LEGACY_SALES_BRANCH__":
     st.header("Enregistrer une vente")
 
     if produits_dispo:
@@ -449,6 +491,10 @@ elif tab_choice == "💰 Enregistrer Vente":
             step=1000,
             help="Saisir le montant réellement encaissé. Le client peut payer une partie ou la totalité.",
             key="vente_montant_paye",
+        )
+        mode_paiement_initial = st.selectbox(
+            "Mode de paiement", ["Espèces", "Virement", "Chèque"],
+            key="vente_mode_paiement_initial",
         )
         reste = int(total_ttc) - int(montant_paye)
         col_paid, col_balance = st.columns(2)
@@ -615,6 +661,16 @@ elif tab_choice == "💰 Enregistrer Vente":
                         ]
                         append_row("Ventes", row)
 
+                    if total_paye_commande > 0:
+                        append_payment(
+                            prochain_num,
+                            st.session_state.panier[0]["Nom"],
+                            st.session_state.panier[0]["Téléphone"],
+                            total_paye_commande,
+                            st.session_state.get("vente_mode_paiement_initial", "Espèces"),
+                            "Acompte encaissé à la création de la vente",
+                        )
+
                     # Sauvegarder une copie de la vente en session pour pouvoir
                     # imprimer/télécharger les documents séparément, sans ressaisir.
                     panier_enregistre = [dict(item) for item in st.session_state.panier]
@@ -720,57 +776,11 @@ elif tab_choice == "💰 Enregistrer Vente":
 
 
 # =====================================================
-# ONGLET 3 — ÉTAT DU STOCK
-# =====================================================
-elif tab_choice == "📦 État Stock":
-    st.header("Stock restant")
-
-    df_stock = load_sheet("Stock")
-    df_ventes = load_sheet("Ventes")
-
-    if df_stock.empty:
-        st.info("Aucun mouvement de stock enregistré.")
-    elif "Produit" not in df_stock.columns or "Quantité" not in df_stock.columns:
-        st.error("La feuille « Stock » doit contenir les colonnes « Produit » et « Quantité ».")
-    else:
-        stock = df_stock.copy()
-        stock["Quantité"] = pd.to_numeric(stock["Quantité"], errors="coerce").fillna(0)
-        stock = stock.groupby("Produit", as_index=False)["Quantité"].sum()
-
-        if (
-            not df_ventes.empty
-            and "Produit" in df_ventes.columns
-            and "Quantité" in df_ventes.columns
-        ):
-            ventes = df_ventes.copy()
-            ventes["Quantité"] = pd.to_numeric(
-                ventes["Quantité"], errors="coerce"
-            ).fillna(0)
-            ventes = ventes.groupby("Produit", as_index=False)["Quantité"].sum()
-            stock = stock.merge(
-                ventes,
-                on="Produit",
-                how="left",
-                suffixes=("_acheté", "_vendu"),
-            )
-            stock["Quantité_vendu"] = stock["Quantité_vendu"].fillna(0)
-            stock["Stock restant"] = (
-                stock["Quantité_acheté"] - stock["Quantité_vendu"]
-            )
-            resultat = stock[["Produit", "Quantité_acheté", "Quantité_vendu", "Stock restant"]]
-        else:
-            stock["Stock restant"] = stock["Quantité"]
-            resultat = stock[["Produit", "Quantité", "Stock restant"]]
-
-        st.dataframe(resultat, use_container_width=True, hide_index=True)
-
-
-# =====================================================
 # ONGLET — ARCHIVE CLIENTS ET IMPRESSION DES DOCUMENTS
 # =====================================================
-elif tab_choice == "🗂️ Archive clients":
-    st.header("🗂️ Archive clients")
-    st.caption("Retrouvez les clients et réimprimez les bons de vente et de versement de chaque commande.")
+elif tab_choice == "🗂️ Archive des ventes":
+    st.header("🗂️ Archive des ventes")
+    st.caption("Recherchez un client, consultez ses commandes et réimprimez les documents de vente.")
 
     df_archive = load_sheet("Ventes")
     if df_archive.empty:
@@ -828,12 +838,17 @@ elif tab_choice == "🗂️ Archive clients":
                 total_brut_cmd = sum(to_number(v) for v in lignes.get("Total TTC", pd.Series(dtype=float)))
                 remise_cmd = sum(to_number(v) for v in lignes.get("Remise globale", pd.Series(dtype=float)))
                 total_cmd = max(total_brut_cmd - remise_cmd, 0)
-                paye_cmd = sum(to_number(v) for v in lignes.get("Payé", pd.Series(dtype=float)))
+                paye_historique = sum(to_number(v) for v in lignes.get("Payé", pd.Series(dtype=float)))
+                paiements_commande = payment_rows_for_invoice(commande_ref)
+                paye_cmd = (
+                    sum(to_number(v) for v in paiements_commande.get("Montant", pd.Series(dtype=float)))
+                    if not paiements_commande.empty else paye_historique
+                )
                 reste_enregistre = sum(to_number(v) for v in lignes.get("Reste", pd.Series(dtype=float)))
                 with st.container(border=True):
                     st.markdown(f"**Commande : {commande_ref}**")
                     st.caption(f"Date : {date_cmd} · {len(lignes)} produit(s)")
-                    reste_cmd = reste_enregistre if "Remise globale" in lignes.columns else max(total_cmd - paye_cmd, 0)
+                    reste_cmd = max(total_cmd - paye_cmd, 0)
                     c1, c2, c3 = st.columns(3)
                     c1.metric("Total TTC", f"{total_cmd:,.0f} DA")
                     c2.metric("Montant versé", f"{paye_cmd:,.0f} DA")
@@ -864,8 +879,11 @@ elif tab_choice == "🗂️ Archive clients":
                             )
                     with col_receipt:
                         if st.button("🖨️ Imprimer bon de versement", key=f"print_receipt_archive_{idx}", use_container_width=True):
+                            panier_recu = [dict(x) for x in panier_archive]
+                            for i, item_recu in enumerate(panier_recu):
+                                item_recu["Payé"] = paye_cmd if i == 0 else 0
                             st.session_state["archive_print_html"] = build_print_html(
-                                "BON DE VERSEMENT", client_archive, panier_archive,
+                                "BON DE VERSEMENT", client_archive, panier_recu,
                                 receipt=True, reference=str(commande_ref)
                             )
 
@@ -876,113 +894,196 @@ elif tab_choice == "🗂️ Archive clients":
 
 
 # =====================================================
-# ONGLET 4 — HISTORIQUE DES VENTES
 # =====================================================
-elif tab_choice == "📄 Historique Ventes":
-    st.header("Historique des ventes")
+# ONGLET — PAIEMENTS CLIENTS
+# =====================================================
+elif tab_choice == "💳 Paiements clients":
+    st.header("💳 Paiements clients")
+    st.caption("Enregistrez les acomptes et les règlements à la livraison. Chaque versement est conservé séparément.")
 
-    df = load_sheet("Ventes")
-    if df.empty:
+    df_ventes_paiement = load_sheet("Ventes")
+    if df_ventes_paiement.empty:
         st.info("Aucune vente enregistrée.")
+    elif "Numéro de facture" not in df_ventes_paiement.columns:
+        st.error("La feuille « Ventes » doit contenir la colonne « Numéro de facture ».")
     else:
-        st.dataframe(df, use_container_width=True, hide_index=True)
-        st.download_button(
-            "⬇️ Exporter l'historique en CSV",
-            data=df.to_csv(index=False).encode("utf-8-sig"),
-            file_name="historique_ventes.csv",
-            mime="text/csv",
-        )
+        ventes_p = df_ventes_paiement.copy()
+        for col in ["Nom", "Téléphone", "Adresse", "Vendeur", "Produit"]:
+            if col not in ventes_p.columns:
+                ventes_p[col] = ""
+        ventes_p["Numéro de facture"] = ventes_p["Numéro de facture"].fillna("").astype(str)
+        ventes_p = ventes_p[ventes_p["Numéro de facture"].str.strip() != ""]
 
-
-# =====================================================
-# ONGLET 5 — PAIEMENTS PARTIELS
-# =====================================================
-elif tab_choice == "💳 Paiements partiels":
-    st.header("Suivi des paiements partiels")
-
-    df = load_sheet("Ventes")
-    if df.empty:
-        st.info("Aucune vente enregistrée.")
-    elif "Reste" not in df.columns:
-        st.error("La feuille « Ventes » ne contient pas la colonne « Reste ».")
-    else:
-        df["Reste"] = pd.to_numeric(df["Reste"], errors="coerce").fillna(0)
-        partiels = df[df["Reste"] > 0]
-
-        if partiels.empty:
-            st.success("Aucun paiement en attente.")
-        else:
-            st.metric("Total restant à encaisser", f"{partiels['Reste'].sum():,.0f} DA")
-            st.dataframe(partiels, use_container_width=True, hide_index=True)
-
-
-# =====================================================
-# ONGLET 6 — CHARGES QUOTIDIENNES
-# =====================================================
-elif tab_choice == "🧾 Charges quotidiennes":
-    st.header("Note de charges")
-
-    ref = generate_reference()
-    st.info(f"Référence : {ref}")
-
-    with st.form("form_charge"):
-        date_charge = st.date_input("Date", value=datetime.today().date())
-        type_charge = st.text_input("Type de charge *")
-        description = st.text_input("Description *")
-        fournisseur = st.text_input("Fournisseur")
-        montant = st.number_input("Montant (DA) *", min_value=0, step=100)
-        submit_charge = st.form_submit_button("Ajouter au panier")
-
-    if submit_charge:
-        if not description.strip() or montant <= 0:
-            st.error("La description et un montant supérieur à zéro sont obligatoires.")
-        else:
-            st.session_state.charges_panier.append(
-                [
-                    ref,
-                    str(date_charge),
-                    type_charge.strip(),
-                    description.strip(),
-                    fournisseur.strip(),
-                    int(montant),
-                ]
+        commandes = []
+        for ref, lignes_cmd in ventes_p.groupby("Numéro de facture", sort=False):
+            premiere = lignes_cmd.iloc[0]
+            brut = sum(to_number(x) for x in lignes_cmd.get("Total TTC", pd.Series(dtype=float)))
+            remise = sum(to_number(x) for x in lignes_cmd.get("Remise globale", pd.Series(dtype=float)))
+            net = max(brut - remise, 0)
+            ledger = payment_rows_for_invoice(ref)
+            deja_paye = (
+                sum(to_number(x) for x in ledger["Montant"])
+                if not ledger.empty
+                else sum(to_number(x) for x in lignes_cmd.get("Payé", pd.Series(dtype=float)))
             )
-            st.success("Charge ajoutée au panier.")
+            commandes.append({
+                "Référence": ref, "Client": str(premiere.get("Nom", "")),
+                "Téléphone": str(premiere.get("Téléphone", "")),
+                "Adresse": str(premiere.get("Adresse", "")),
+                "Vendeur": str(premiere.get("Vendeur", "")),
+                "Date": str(premiere.get("Date", "")),
+                "Total brut": brut, "Remise": remise, "Net à payer": net,
+                "Déjà payé": deja_paye, "Reste": max(net - deja_paye, 0),
+            })
 
-    if st.session_state.charges_panier:
-        df_charges = pd.DataFrame(
-            st.session_state.charges_panier,
-            columns=[
-                "Référence",
-                "Date",
-                "Type",
-                "Description",
-                "Fournisseur",
-                "Montant",
-            ],
-        )
+        df_commandes = pd.DataFrame(commandes)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Total des ventes nettes", f"{df_commandes['Net à payer'].sum():,.0f} DA")
+        c2.metric("Total encaissé", f"{df_commandes['Déjà payé'].sum():,.0f} DA")
+        c3.metric("Reste à encaisser", f"{df_commandes['Reste'].sum():,.0f} DA")
 
-        st.subheader("Charges en attente")
-        st.dataframe(df_charges, use_container_width=True, hide_index=True)
-        st.metric("Total des charges", f"{df_charges['Montant'].sum():,.0f} DA")
+        impayees = df_commandes[df_commandes["Reste"] > 0]
+        st.subheader("Commandes avec un solde restant")
+        if impayees.empty:
+            st.success("Toutes les commandes sont soldées.")
+        else:
+            st.dataframe(
+                impayees[["Référence", "Date", "Client", "Téléphone", "Net à payer", "Déjà payé", "Reste"]],
+                use_container_width=True, hide_index=True
+            )
 
-        col1, col2 = st.columns(2)
-        with col1:
-            valider_charges = st.button("✅ Valider les charges", type="primary")
-        with col2:
-            vider_charges = st.button("🗑️ Vider le panier des charges")
+        options_ref = {
+            f"{c['Référence']} — {c['Client']} — Reste : {c['Reste']:,.0f} DA": c["Référence"]
+            for _, c in impayees.iterrows()
+        }
+        st.divider()
+        st.subheader("Enregistrer un nouveau versement")
+        if not options_ref:
+            st.info("Aucune commande ne nécessite actuellement de règlement.")
+        else:
+            choix = st.selectbox("Sélectionner la commande / le client", list(options_ref.keys()))
+            ref_selectionnee = options_ref[choix]
+            commande = next(c for c in commandes if c["Référence"] == ref_selectionnee)
 
-        if vider_charges:
-            st.session_state.charges_panier = []
-            st.rerun()
+            a, b, c = st.columns(3)
+            a.metric("Net à payer", f"{commande['Net à payer']:,.0f} DA")
+            b.metric("Déjà payé", f"{commande['Déjà payé']:,.0f} DA")
+            c.metric("Solde restant", f"{commande['Reste']:,.0f} DA")
 
-        if valider_charges:
-            try:
-                for row in st.session_state.charges_panier:
-                    append_row("Charges", row)
+            with st.form("form_nouveau_paiement"):
+                date_paiement = st.date_input("Date du versement", value=datetime.today().date())
+                montant_nouveau = st.number_input(
+                    "Montant reçu aujourd'hui (DA)", min_value=1,
+                    max_value=max(int(commande["Reste"]), 1),
+                    value=max(1, min(1000, int(commande["Reste"]))), step=1000
+                )
+                mode_nouveau = st.selectbox("Mode de paiement", ["Espèces", "Virement", "Chèque"])
+                commentaire_nouveau = st.text_input(
+                    "Commentaire", placeholder="Ex. : règlement du solde à la livraison"
+                )
+                valider_paiement = st.form_submit_button("💾 Enregistrer le versement", type="primary")
 
-                st.session_state.charges_panier = []
-                st.success("Charges enregistrées avec succès.")
-                st.rerun()
-            except Exception as e:
-                st.error(f"Erreur lors de l'enregistrement des charges : {e}")
+            if valider_paiement:
+                try:
+                    if montant_nouveau <= 0 or montant_nouveau > commande["Reste"]:
+                        raise ValueError("Le montant doit être supérieur à zéro et ne peut pas dépasser le solde restant.")
+
+                    # Migrer une seule fois les acomptes des anciennes ventes vers le journal.
+                    historique = payment_rows_for_invoice(ref_selectionnee)
+                    if historique.empty and commande["Déjà payé"] > 0:
+                        append_payment(
+                            ref_selectionnee, commande["Client"], commande["Téléphone"],
+                            commande["Déjà payé"], "Non précisé",
+                            "Reprise de l'acompte initial d'une vente antérieure"
+                        )
+
+                    date_str = date_paiement.strftime("%Y-%m-%d")
+                    ref_versement = append_payment(
+                        ref_selectionnee, commande["Client"], commande["Téléphone"],
+                        int(montant_nouveau), mode_nouveau,
+                        commentaire_nouveau.strip() or "Versement client", date_str
+                    )
+
+                    # Conserver un résumé cumulatif sur la première ligne de la commande.
+                    ws = spreadsheet.worksheet("Ventes")
+                    headers = ws.row_values(1)
+                    records = ws.get_all_records()
+                    matching_rows = [
+                        i + 2 for i, rec in enumerate(records)
+                        if str(rec.get("Numéro de facture", "")).strip() == str(ref_selectionnee)
+                    ]
+                    idx_paid = headers.index("Payé") + 1 if "Payé" in headers else None
+                    idx_balance = headers.index("Reste") + 1 if "Reste" in headers else None
+                    total_paid = commande["Déjà payé"] + int(montant_nouveau)
+                    new_balance = max(commande["Net à payer"] - total_paid, 0)
+                    if matching_rows and idx_paid and idx_balance:
+                        for pos, row_num in enumerate(matching_rows):
+                            ws.update_cell(row_num, idx_paid, total_paid if pos == 0 else 0)
+                            ws.update_cell(row_num, idx_balance, new_balance if pos == 0 else 0)
+
+                    client_doc = {
+                        "Nom": commande["Client"], "Téléphone": commande["Téléphone"],
+                        "Adresse": commande["Adresse"], "Vendeur": commande["Vendeur"]
+                    }
+                    basket_receipt = [{
+                        "Produit": "Versement client", "Quantité": 1,
+                        "Total TTC": commande["Net à payer"],
+                        "Payé": int(montant_nouveau), "Reste": new_balance,
+                        "Remise globale": 0
+                    }]
+                    st.session_state["dernier_recu_paiement"] = {
+                        "numero": ref_versement, "vente": ref_selectionnee,
+                        "client": client_doc, "panier": basket_receipt,
+                        "montant": int(montant_nouveau), "date": date_str,
+                        "mode": mode_nouveau, "reste": new_balance
+                    }
+                    st.success(f"Versement enregistré. Référence du reçu : {ref_versement}")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Erreur lors de l'enregistrement du versement : {e}")
+
+        st.divider()
+        st.subheader("Historique détaillé des versements")
+        try:
+            df_paiements = load_sheet("Paiements")
+            if df_paiements.empty:
+                st.info("Aucun versement dans le journal pour le moment.")
+            else:
+                st.dataframe(df_paiements, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "⬇️ Exporter les paiements (CSV)",
+                    data=df_paiements.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="historique_paiements.csv", mime="text/csv"
+                )
+        except Exception as e:
+            st.warning(f"Impossible de charger le journal des paiements : {e}")
+
+        dernier_recu = st.session_state.get("dernier_recu_paiement")
+        if dernier_recu:
+            st.divider()
+            st.subheader("Reçu du dernier versement")
+            st.caption(
+                f"Vente : {dernier_recu['vente']} · Date : {dernier_recu['date']} · "
+                f"Mode : {dernier_recu['mode']} · Reste après versement : {dernier_recu['reste']:,.0f} DA"
+            )
+            pdf_recu = generate_receipt_pdf(
+                dernier_recu["panier"], dernier_recu["client"],
+                dernier_recu["numero"], dernier_recu["vente"]
+            )
+            col_pdf, col_print = st.columns(2)
+            with col_pdf:
+                st.download_button(
+                    "🧾 Télécharger le reçu PDF", data=pdf_recu,
+                    file_name=f"recu_{dernier_recu['numero']}.pdf",
+                    mime="application/pdf", key="download_new_payment_receipt",
+                    use_container_width=True
+                )
+            with col_print:
+                if st.button("🖨️ Préparer l'impression du reçu", key="print_new_payment_receipt", use_container_width=True):
+                    st.session_state["payment_print_html"] = build_print_html(
+                        "REÇU DE VERSEMENT", dernier_recu["client"],
+                        dernier_recu["panier"], receipt=True,
+                        reference=dernier_recu["numero"]
+                    )
+            if st.session_state.get("payment_print_html"):
+                components.html(st.session_state["payment_print_html"], height=850, scrolling=True)
