@@ -415,9 +415,18 @@ elif tab_choice == "💰 Enregistrer Vente":
         client_tel = st.text_input("Contact téléphone *")
         client_adresse = st.text_input("Adresse *")
 
-        montant_paye = int(total_ttc)
-        reste = 0
-        st.success(f"Paiement intégral : {montant_paye:,.0f} DA — aucun reste à payer.")
+        montant_paye = st.number_input(
+            "Montant versé par le client (DA)",
+            min_value=0,
+            max_value=int(total_ttc),
+            value=int(total_ttc),
+            step=1000,
+            help="Saisir le montant réellement encaissé. Le client peut payer une partie ou la totalité."
+        )
+        reste = int(total_ttc) - int(montant_paye)
+        col_paid, col_balance = st.columns(2)
+        col_paid.metric("Montant versé", f"{montant_paye:,.0f} DA")
+        col_balance.metric("Reste à payer", f"{reste:,.0f} DA")
 
         if st.button("➕ Ajouter au panier"):
             if (
@@ -515,7 +524,7 @@ elif tab_choice == "💰 Enregistrer Vente":
                         append_row("Ventes", row)
 
                     # Sauvegarder une copie de la vente en session pour pouvoir
-                    # télécharger les deux documents séparément, sans ressaisir.
+                    # imprimer/télécharger les documents séparément, sans ressaisir.
                     panier_enregistre = [dict(item) for item in st.session_state.panier]
                     client_info = dict(panier_enregistre[0])
                     total_verse = sum(item["Payé"] for item in panier_enregistre)
@@ -712,9 +721,11 @@ elif tab_choice == "🗂️ Archive clients":
                 with st.container(border=True):
                     st.markdown(f"**Commande : {commande_ref}**")
                     st.caption(f"Date : {date_cmd} · {len(lignes)} produit(s)")
-                    c1, c2 = st.columns(2)
+                    reste_cmd = max(total_cmd - paye_cmd, 0)
+                    c1, c2, c3 = st.columns(3)
                     c1.metric("Total TTC", f"{total_cmd:,.0f} DA")
-                    c2.metric("Montant encaissé", f"{paye_cmd:,.0f} DA")
+                    c2.metric("Montant versé", f"{paye_cmd:,.0f} DA")
+                    c3.metric("Reste à payer", f"{reste_cmd:,.0f} DA")
 
                     panier_archive = []
                     for _, ligne in lignes.iterrows():
