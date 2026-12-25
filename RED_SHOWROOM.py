@@ -307,6 +307,19 @@ if "derniere_vente_documents" not in st.session_state:
     st.session_state.derniere_vente_documents = None
 
 
+def preparer_nouvelle_commande():
+    """Réinitialise le formulaire sans toucher aux ventes enregistrées dans Google Sheets."""
+    st.session_state.panier = []
+    st.session_state.derniere_vente_documents = None
+    st.session_state["latest_print_html"] = None
+    for key in (
+        "vente_produit", "vente_quantite", "vente_vendeur",
+        "vente_client_nom", "vente_client_tel", "vente_client_adresse",
+        "vente_montant_paye",
+    ):
+        st.session_state.pop(key, None)
+
+
 # =====================================================
 # NAVIGATION
 # =====================================================
@@ -377,8 +390,8 @@ elif tab_choice == "💰 Enregistrer Vente":
 
         col1, col2 = st.columns(2)
         with col1:
-            produit = st.selectbox("Produit vendu *", produits_dispo)
-            quantite = st.number_input("Quantité *", min_value=1, step=1)
+            produit = st.selectbox("Produit vendu *", produits_dispo, key="vente_produit")
+            quantite = st.number_input("Quantité *", min_value=1, step=1, key="vente_quantite")
 
         prix_unitaire = 0.0
         if (
@@ -400,20 +413,21 @@ elif tab_choice == "💰 Enregistrer Vente":
         st.subheader("Attribution du vendeur")
 
         if vendeurs_disponibles:
-            vendeur = st.selectbox("Conseiller vendeur *", vendeurs_disponibles)
+            vendeur = st.selectbox("Conseiller vendeur *", vendeurs_disponibles, key="vente_vendeur")
         else:
             vendeur = st.text_input(
                 "Nom du vendeur / conseiller *",
                 placeholder="Saisir le nom du conseiller",
-                help="Pour obtenir une liste déroulante, crée une feuille Google Sheets « Vendeurs » avec une colonne « Vendeur »."
+                help="Pour obtenir une liste déroulante, crée une feuille Google Sheets avec une colonne Vendeur.",
+                key="vente_vendeur",
             )
 
         st.divider()
         st.subheader("Informations client")
 
-        client_nom = st.text_input("Nom du client *")
-        client_tel = st.text_input("Contact téléphone *")
-        client_adresse = st.text_input("Adresse *")
+        client_nom = st.text_input("Nom du client *", key="vente_client_nom")
+        client_tel = st.text_input("Contact téléphone *", key="vente_client_tel")
+        client_adresse = st.text_input("Adresse *", key="vente_client_adresse")
 
         montant_paye = st.number_input(
             "Montant versé par le client (DA)",
@@ -421,7 +435,8 @@ elif tab_choice == "💰 Enregistrer Vente":
             max_value=int(total_ttc),
             value=int(total_ttc),
             step=1000,
-            help="Saisir le montant réellement encaissé. Le client peut payer une partie ou la totalité."
+            help="Saisir le montant réellement encaissé. Le client peut payer une partie ou la totalité.",
+            key="vente_montant_paye",
         )
         reste = int(total_ttc) - int(montant_paye)
         col_paid, col_balance = st.columns(2)
@@ -608,6 +623,16 @@ elif tab_choice == "💰 Enregistrer Vente":
             if st.session_state.get("latest_print_html"):
                 st.subheader("Aperçu du document à imprimer")
                 components.html(st.session_state["latest_print_html"], height=850, scrolling=True)
+
+            st.divider()
+            st.success("La commande est enregistrée. Tu peux commencer une nouvelle commande sans perdre celle-ci dans l'archive.")
+            st.button(
+                "➕ Nouvelle commande",
+                key="start_new_order",
+                type="primary",
+                use_container_width=True,
+                on_click=preparer_nouvelle_commande,
+            )
 
 
 # =====================================================
