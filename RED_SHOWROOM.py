@@ -251,6 +251,8 @@ def generate_pdf(panier, client_info, sale_number=None):
 
     pdf.set_font("Arial", "B", 16)
     pdf.cell(190, 10, "NORTH AFRICA ELECTRONICS", ln=True, align="C")
+    pdf.set_font("Arial", size=10)
+    pdf.cell(190, 7, "Contact commercial : 0560289836", ln=True, align="C")
 
     pdf.ln(5)
     pdf.set_font("Arial", "B", 14)
@@ -311,8 +313,8 @@ def generate_pdf(panier, client_info, sale_number=None):
 
 
 
-def build_print_html(title, client_info, panier, receipt=False, reference=""):
-    """Construit une version HTML A4 avec un bouton d'impression du document."""
+def build_print_html(title, client_info, panier, receipt=False, reference="", is_quote=False):
+    """Construit une version HTML A4 imprimable (devis, bon de vente ou reçu)."""
     esc = html_lib.escape
     total = sum(to_number(item.get("Total TTC", 0)) for item in panier)
     remise_globale = sum(to_number(item.get("Remise globale", 0)) for item in panier)
@@ -342,17 +344,19 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
           <p>Mode : <b>Versement reçu</b></p>
         </div>"""
     else:
+        payment_details = "" if is_quote else f"""
+        <div class="totals">
+          <p>Montant versé : <b>{paid:,.0f} DA</b></p>
+          <p>Reste à payer : <b>{remaining:,.0f} DA</b></p>
+        </div>"""
         body = f"""
         <table><thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire TTC</th><th>Total TTC</th></tr></thead>
         <tbody>{rows}</tbody></table>
         <div class="totals">
           <p>Montant avant remise : <b>{total:,.0f} DA</b></p>
         </div>
-        <div class="total-line">NET À PAYER APRÈS REMISE : <strong>{total_net:,.0f} DA</strong></div>
-        <div class="totals">
-          <p>Montant versé : <b>{paid:,.0f} DA</b></p>
-          <p>Reste à payer : <b>{remaining:,.0f} DA</b></p>
-        </div>"""
+        <div class="total-line">{"TOTAL DU DEVIS" if is_quote else "NET À PAYER APRÈS REMISE"} : <strong>{total_net:,.0f} DA</strong></div>
+        {payment_details}"""
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
       body{{font-family:Arial,sans-serif;color:#1f2937;margin:0;background:#eef2f7}}
       .page{{width:190mm;min-height:260mm;margin:18px auto;padding:18mm;background:white;box-sizing:border-box}}
@@ -379,8 +383,9 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
       @media print{{body{{background:white}}.page{{margin:0;width:auto;min-height:auto;padding:0}}.print-btn{{display:none}}}}
     </style></head><body><button class="print-btn" onclick="window.print()">🖨️ Imprimer ce document</button>
     <main class="page"><header class="top"><div class="brand">NORTH AFRICA ELECTRONICS</div>
-    <div class="doc-title">{esc(title)}</div></header>
-    <div class="meta"><span>{'Numéro du bon de versement' if receipt else 'Numéro du bon de vente'} : <b>{esc(str(reference or '—'))}</b></span>
+    <div class="doc-title">{esc(title)}</div>
+    <div style="margin-top:8px;font-size:12px;">Contact commercial : 0560289836</div></header>
+    <div class="meta"><span>{'Numéro du bon de versement' if receipt else ('Référence du devis' if is_quote else 'Numéro du bon de vente')} : <b>{esc(str(reference or '—'))}</b></span>
     <span>Date : {datetime.now().strftime('%d/%m/%Y')}</span></div>
     <section class="client"><h3>INFORMATIONS CLIENT</h3>
     <p><b>Nom :</b> {esc(str(client_info.get('Nom','')))}</p>
@@ -594,13 +599,29 @@ if tab_choice == "💰 Enregistrer Vente":
             col3.metric("Montant encaissé", f"{paye_panier:,.0f} DA")
             st.caption(f"Reste à payer après remise : {reste_a_payer:,.0f} DA")
 
-            col_validate, col_clear = st.columns(2)
+            col_quote, col_validate, col_clear = st.columns(3)
+
+            with col_quote:
+                imprimer_devis = st.button("🧾 Imprimer un devis", use_container_width=True)
 
             with col_validate:
-                valider_vente = st.button("✅ Enregistrer la vente", type="primary")
+                valider_vente = st.button("✅ Enregistrer la vente", type="primary", use_container_width=True)
 
             with col_clear:
-                annuler_panier = st.button("🗑️ Vider le panier")
+                annuler_panier = st.button("🗑️ Vider le panier", use_container_width=True)
+
+            # Le devis est généré depuis le panier sans écrire dans Google Sheets.
+            if imprimer_devis:
+                panier_devis = [dict(item) for item in st.session_state.panier]
+                for index_doc, ligne_doc in enumerate(panier_devis):
+                    ligne_doc["Remise globale"] = int(remise_globale) if index_doc == 0 else 0
+                    ligne_doc["Payé"] = 0
+                client_devis = dict(panier_devis[0])
+                reference_devis = generate_reference("DEV")
+                st.session_state["latest_print_html"] = build_print_html(
+                    "DEVIS", client_devis, panier_devis,
+                    receipt=False, reference=reference_devis, is_quote=True
+                )
 
             if annuler_panier:
                 st.session_state.panier = []
