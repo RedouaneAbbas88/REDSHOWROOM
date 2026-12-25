@@ -251,8 +251,8 @@ def generate_pdf(panier, client_info, sale_number=None):
 
     pdf.set_font("Arial", "B", 16)
     pdf.cell(190, 10, "NORTH AFRICA ELECTRONICS", ln=True, align="C")
-    pdf.set_font("Arial", size=10)
-    pdf.cell(190, 7, "Contact commercial : 0560289836", ln=True, align="C")
+    pdf.set_font("Arial", "B", 15)
+    pdf.cell(190, 11, "CONTACT COMMERCIAL : 0560289836", ln=True, align="C")
 
     pdf.ln(5)
     pdf.set_font("Arial", "B", 14)
@@ -384,7 +384,7 @@ def build_print_html(title, client_info, panier, receipt=False, reference="", is
     </style></head><body><button class="print-btn" onclick="window.print()">🖨️ Imprimer ce document</button>
     <main class="page"><header class="top"><div class="brand">NORTH AFRICA ELECTRONICS</div>
     <div class="doc-title">{esc(title)}</div>
-    <div style="margin-top:8px;font-size:12px;">Contact commercial : 0560289836</div></header>
+    <div style="margin:12px auto 4px;font-size:19px;font-weight:800;letter-spacing:.3px;color:#142b4a;border:2px solid #142b4a;border-radius:7px;padding:9px 14px;display:inline-block;">CONTACT COMMERCIAL : 0560289836</div></header>
     <div class="meta"><span>{'Numéro du bon de versement' if receipt else ('Référence du devis' if is_quote else 'Numéro du bon de vente')} : <b>{esc(str(reference or '—'))}</b></span>
     <span>Date : {datetime.now().strftime('%d/%m/%Y')}</span></div>
     <section class="client"><h3>INFORMATIONS CLIENT</h3>
