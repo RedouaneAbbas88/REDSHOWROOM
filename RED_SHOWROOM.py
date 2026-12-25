@@ -455,7 +455,7 @@ def preparer_nouvelle_commande():
     for key in (
         "vente_produit", "vente_quantite", "vente_vendeur",
         "vente_client_nom", "vente_client_tel", "vente_client_adresse",
-        "vente_montant_paye", "vente_remise_globale",
+        "vente_montant_paye", "vente_montant_paye_global", "vente_remise_globale",
     ):
         st.session_state.pop(key, None)
 
@@ -536,20 +536,6 @@ if tab_choice == "💰 Enregistrer Vente":
             help="Date souhaitée ou convenue avec le client pour la livraison."
         )
 
-        montant_paye = st.number_input(
-            "Montant versé par le client (DA)",
-            min_value=0,
-            max_value=int(total_ttc),
-            value=0,
-            step=1000,
-            help="Saisir le montant réellement encaissé. Le client peut payer une partie ou la totalité.",
-            key="vente_montant_paye",
-        )
-        reste = int(total_ttc) - int(montant_paye)
-        col_paid, col_balance = st.columns(2)
-        col_paid.metric("Montant versé", f"{montant_paye:,.0f} DA")
-        col_balance.metric("Reste à payer", f"{reste:,.0f} DA")
-
         if st.button("➕ Ajouter au panier"):
             if (
                 not vendeurs_selectionnes
@@ -568,8 +554,9 @@ if tab_choice == "💰 Enregistrer Vente":
                         "Quantité": int(quantite),
                         "Prix": float(prix_unitaire),
                         "Total TTC": int(total_ttc),
-                        "Payé": int(montant_paye),
-                        "Reste": int(reste),
+                        # Le paiement est saisi une seule fois au niveau du panier complet.
+                        "Payé": 0,
+                        "Reste": 0,
                         "Nom": client_nom.strip(),
                         "Téléphone": client_tel.strip(),
                         "Adresse": client_adresse.strip(),
@@ -587,7 +574,6 @@ if tab_choice == "💰 Enregistrer Vente":
             st.dataframe(df_panier, use_container_width=True, hide_index=True)
 
             total_panier = sum(item["Total TTC"] for item in st.session_state.panier)
-            paye_panier = sum(item["Payé"] for item in st.session_state.panier)
 
             remise_globale = st.number_input(
                 "Remise globale sur la commande (DA)",
@@ -599,12 +585,25 @@ if tab_choice == "💰 Enregistrer Vente":
                      "Le document affichera le montant avant remise et le net à payer, sans afficher la remise."
             )
             net_a_payer = max(total_panier - int(remise_globale), 0)
-            reste_a_payer = max(net_a_payer - paye_panier, 0)
+
+            st.subheader("💳 Versement global de la commande")
+            st.caption(
+                "Saisissez ici le montant total reçu du client pour l'ensemble du panier, "
+                "quel que soit le nombre de produits. Ce montant ne sera pas réparti par produit."
+            )
+            montant_verse_global = st.number_input(
+                "Montant total versé par le client (DA)",
+                min_value=0,
+                value=0,
+                step=1000,
+                key="vente_montant_paye_global",
+            )
+            reste_a_payer = max(net_a_payer - int(montant_verse_global), 0)
 
             col1, col2, col3 = st.columns(3)
             col1.metric("Montant avant remise", f"{total_panier:,.0f} DA")
             col2.metric("Net à payer après remise", f"{net_a_payer:,.0f} DA")
-            col3.metric("Montant encaissé", f"{paye_panier:,.0f} DA")
+            col3.metric("Montant versé global", f"{montant_verse_global:,.0f} DA")
             st.caption(f"Reste à payer après remise : {reste_a_payer:,.0f} DA")
 
             col_quote, col_validate, col_clear = st.columns(3)
@@ -645,7 +644,7 @@ if tab_choice == "💰 Enregistrer Vente":
                 try:
                     remise_globale = int(st.session_state.get("vente_remise_globale", 0) or 0)
                     total_brut_commande = sum(item["Total TTC"] for item in st.session_state.panier)
-                    total_paye_commande = sum(item["Payé"] for item in st.session_state.panier)
+                    total_paye_commande = int(st.session_state.get("vente_montant_paye_global", 0) or 0)
                     net_commande = max(total_brut_commande - remise_globale, 0)
 
                     if remise_globale > total_brut_commande:
@@ -712,7 +711,7 @@ if tab_choice == "💰 Enregistrer Vente":
                             "Quantité": item["Quantité"],
                             "Prix": item["Prix"],
                             "Total TTC": item["Total TTC"],
-                            "Payé": item["Payé"],
+                            "Payé": total_paye_commande if index_item == 0 else 0,
                             "Reste": reste_ligne,
                             "Numéro de facture": prochain_num,
                             "Vendeur": item["Vendeur"],
@@ -731,18 +730,18 @@ if tab_choice == "💰 Enregistrer Vente":
                             st.session_state.panier[0]["Nom"],
                             st.session_state.panier[0]["Téléphone"],
                             total_paye_commande,
-                            "Acompte encaissé à la création de la vente",
+                            "Versement global encaissé à la création de la commande",
                         )
 
                     # Sauvegarder une copie de la vente en session pour pouvoir
                     # imprimer/télécharger les documents séparément, sans ressaisir.
                     panier_enregistre = [dict(item) for item in st.session_state.panier]
 
-                    # Injecter la remise globale dans la copie utilisée pour générer
-                    # les documents. Elle est portée une seule fois par la première ligne,
-                    # comme dans Google Sheets, afin que le net = total brut - remise.
+                    # Remise et versement globaux : stockés une seule fois sur la première ligne.
                     for index_doc, ligne_doc in enumerate(panier_enregistre):
                         ligne_doc["Remise globale"] = remise_globale if index_doc == 0 else 0
+                        ligne_doc["Payé"] = total_paye_commande if index_doc == 0 else 0
+                        ligne_doc["Reste"] = max(net_commande - total_paye_commande, 0) if index_doc == 0 else 0
 
                     client_info = dict(panier_enregistre[0])
                     total_verse = sum(item["Payé"] for item in panier_enregistre)
