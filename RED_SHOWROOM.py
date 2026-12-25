@@ -893,7 +893,13 @@ elif tab_choice == "💳 Paiements clients":
                 "Déjà payé": deja_paye, "Reste": max(net - deja_paye, 0),
             })
 
-        df_commandes = pd.DataFrame(commandes)
+        colonnes_commandes = [
+            "Référence", "Client", "Téléphone", "Adresse", "Vendeur", "Date",
+            "Total brut", "Remise", "Net à payer", "Déjà payé", "Reste"
+        ]
+        # Garder les colonnes même lorsqu'aucune vente n'a encore de référence.
+        # Cela évite un KeyError sur les métriques et les filtres.
+        df_commandes = pd.DataFrame(commandes, columns=colonnes_commandes)
         c1, c2, c3 = st.columns(3)
         c1.metric("Total des ventes nettes", f"{df_commandes['Net à payer'].sum():,.0f} DA")
         c2.metric("Total encaissé", f"{df_commandes['Déjà payé'].sum():,.0f} DA")
