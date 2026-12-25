@@ -103,6 +103,8 @@ def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=Non
     pdf.cell(190, 8, f"Telephone : {client_info['Téléphone']}", ln=True)
     if client_info.get("Adresse"):
         pdf.multi_cell(190, 8, f"Adresse : {client_info['Adresse']}")
+    if client_info.get("Vendeur"):
+        pdf.cell(190, 8, f"Conseiller vendeur : {client_info['Vendeur']}", ln=True)
 
     pdf.ln(5)
     pdf.set_font("Arial", size=11)
@@ -148,6 +150,8 @@ def generate_pdf(panier, client_info, invoice_number=None):
     pdf.cell(190, 8, f"Téléphone : {client_info['Téléphone']}", ln=True)
     if client_info.get("Adresse"):
         pdf.multi_cell(190, 8, f"Adresse : {client_info['Adresse']}")
+    if client_info.get("Vendeur"):
+        pdf.cell(190, 8, f"Conseiller vendeur : {client_info['Vendeur']}", ln=True)
 
     pdf.ln(5)
     pdf.set_font("Arial", "B", 10)
@@ -199,6 +203,21 @@ if not produits_dispo:
         "Aucun produit trouvé. Vérifiez que la feuille Google Sheets "
         "« Produits » contient les colonnes « Produit » et « Prix unitaire »."
     )
+
+# Liste des conseillers : créer une feuille Google Sheets « Vendeurs »
+# avec une colonne A intitulée « Vendeur » et un nom par ligne.
+df_vendeurs = load_sheet("Vendeurs")
+if not df_vendeurs.empty and "Vendeur" in df_vendeurs.columns:
+    vendeurs_disponibles = (
+        df_vendeurs["Vendeur"]
+        .dropna()
+        .astype(str)
+        .loc[lambda s: s.str.strip() != ""]
+        .drop_duplicates()
+        .tolist()
+    )
+else:
+    vendeurs_disponibles = []
 
 
 # =====================================================
@@ -305,6 +324,18 @@ elif tab_choice == "💰 Enregistrer Vente":
             st.metric("Total TTC (TVA 19 %)", f"{total_ttc:,.0f} DA")
 
         st.divider()
+        st.subheader("Attribution du vendeur")
+
+        if vendeurs_disponibles:
+            vendeur = st.selectbox("Conseiller vendeur *", vendeurs_disponibles)
+        else:
+            vendeur = st.text_input(
+                "Nom du vendeur / conseiller *",
+                placeholder="Saisir le nom du conseiller",
+                help="Pour obtenir une liste déroulante, crée une feuille Google Sheets « Vendeurs » avec une colonne « Vendeur »."
+            )
+
+        st.divider()
         st.subheader("Informations client")
 
         client_nom = st.text_input("Nom du client *")
@@ -323,8 +354,16 @@ elif tab_choice == "💰 Enregistrer Vente":
         st.warning(f"Reste à payer : {reste:,.0f} DA")
 
         if st.button("➕ Ajouter au panier"):
-            if not client_nom.strip() or not client_tel.strip() or not client_adresse.strip():
-                st.error("Merci de remplir les trois champs obligatoires : nom du client, téléphone et adresse.")
+            if (
+                not vendeur.strip()
+                or not client_nom.strip()
+                or not client_tel.strip()
+                or not client_adresse.strip()
+            ):
+                st.error(
+                    "Merci de remplir le vendeur et les trois champs obligatoires du client : "
+                    "nom, téléphone et adresse."
+                )
             else:
                 st.session_state.panier.append(
                     {
@@ -337,6 +376,7 @@ elif tab_choice == "💰 Enregistrer Vente":
                         "Nom": client_nom.strip(),
                         "Téléphone": client_tel.strip(),
                         "Adresse": client_adresse.strip(),
+                        "Vendeur": vendeur.strip(),
                     }
                 )
                 st.success("Produit ajouté au panier.")
@@ -407,6 +447,7 @@ elif tab_choice == "💰 Enregistrer Vente":
                             item["Payé"],
                             item["Reste"],
                             prochain_num,
+                            item["Vendeur"],
                         ]
                         append_row("Ventes", row)
 
