@@ -93,7 +93,7 @@ def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=Non
     pdf.cell(190, 8, f"Numero du recu : {receipt_number}", ln=True)
     pdf.cell(190, 8, f"Date : {datetime.now().strftime('%d/%m/%Y a %H:%M')}", ln=True)
     if invoice_number:
-        pdf.cell(190, 8, f"Facture associee : {invoice_number}", ln=True)
+        pdf.cell(190, 8, f"Reference de vente : {invoice_number}", ln=True)
 
     pdf.ln(5)
     pdf.set_font("Arial", "B", 11)
@@ -210,6 +210,11 @@ if "panier" not in st.session_state:
 if "charges_panier" not in st.session_state:
     st.session_state.charges_panier = []
 
+# Dernière vente enregistrée : les documents restent accessibles après les reruns
+# Streamlit (clic sur télécharger, changement de widget, etc.) dans la même session.
+if "derniere_vente_documents" not in st.session_state:
+    st.session_state.derniere_vente_documents = None
+
 
 # =====================================================
 # NAVIGATION
@@ -317,9 +322,6 @@ elif tab_choice == "💰 Enregistrer Vente":
         reste = int(total_ttc) - int(montant_paye)
         st.warning(f"Reste à payer : {reste:,.0f} DA")
 
-        generer_facture = st.checkbox("Générer une facture PDF")
-        generer_recu = st.checkbox("Imprimer le reçu de versement (si un montant est payé)")
-
         if st.button("➕ Ajouter au panier"):
             if not client_nom.strip() or not client_tel.strip() or not client_adresse.strip():
                 st.error("Merci de remplir les trois champs obligatoires : nom du client, téléphone et adresse.")
@@ -371,24 +373,22 @@ elif tab_choice == "💰 Enregistrer Vente":
                 try:
                     df_ventes = load_sheet("Ventes")
 
-                    prochain_num = ""
-                    if generer_facture:
-                        dernier = 0
-                        if (
-                            not df_ventes.empty
-                            and "Numéro de facture" in df_ventes.columns
-                        ):
-                            factures = (
-                                df_ventes["Numéro de facture"]
-                                .dropna()
-                                .astype(str)
-                            )
-                            nums = factures.str.split("/").str[0]
-                            nums = pd.to_numeric(nums, errors="coerce").dropna()
-                            if not nums.empty:
-                                dernier = int(nums.max())
+                    dernier = 0
+                    if (
+                        not df_ventes.empty
+                        and "Numéro de facture" in df_ventes.columns
+                    ):
+                        factures = (
+                            df_ventes["Numéro de facture"]
+                            .dropna()
+                            .astype(str)
+                        )
+                        nums = factures.str.split("/").str[0]
+                        nums = pd.to_numeric(nums, errors="coerce").dropna()
+                        if not nums.empty:
+                            dernier = int(nums.max())
 
-                        prochain_num = f"{dernier + 1:03d}/2026"
+                    prochain_num = f"{dernier + 1:03d}/{datetime.now().year}"
 
                     for item in st.session_state.panier:
                         row = [
@@ -410,53 +410,83 @@ elif tab_choice == "💰 Enregistrer Vente":
                         ]
                         append_row("Ventes", row)
 
-                    client_info = st.session_state.panier[0]
-                    pdf_bytes = generate_pdf(
-                        st.session_state.panier,
-                        client_info,
-                        prochain_num if generer_facture else None,
-                    )
+                    # Sauvegarder une copie de la vente en session pour pouvoir
+                    # télécharger les deux documents séparément, sans ressaisir.
+                    panier_enregistre = [dict(item) for item in st.session_state.panier]
+                    client_info = dict(panier_enregistre[0])
+                    total_verse = sum(item["Payé"] for item in panier_enregistre)
 
-                    filename = (
-                        f"facture_{prochain_num.replace('/', '-')}.pdf"
-                        if generer_facture
-                        else f"bon_vente_{datetime.now().strftime('%Y%m%d-%H%M%S')}.pdf"
-                    )
+                    numero_recu = generate_reference("VER") if total_verse > 0 else None
+                    date_vente = datetime.now().strftime("%Y%m%d-%H%M%S")
 
-                    st.success("Vente enregistrée avec succès.")
-
-                    st.download_button(
-                        "📄 Télécharger la facture / le bon de vente",
-                        data=pdf_bytes,
-                        file_name=filename,
-                        mime="application/pdf",
-                        key="download_sale_document",
-                    )
-
-                    total_verse = sum(item["Payé"] for item in st.session_state.panier)
-                    if generer_recu and total_verse > 0:
-                        numero_recu = generate_reference("VER")
-                        recu_bytes = generate_receipt_pdf(
-                            st.session_state.panier,
-                            client_info,
-                            numero_recu,
-                            prochain_num if generer_facture else None,
-                        )
-                        st.download_button(
-                            "🧾 Télécharger le reçu de versement",
-                            data=recu_bytes,
-                            file_name=f"recu_versement_{numero_recu}.pdf",
-                            mime="application/pdf",
-                            key="download_payment_receipt",
-                        )
-                    elif generer_recu and total_verse <= 0:
-                        st.info("Aucun reçu généré : aucun montant n'a été versé.")
+                    st.session_state.derniere_vente_documents = {
+                        "panier": panier_enregistre,
+                        "client": client_info,
+                        "numero_facture": prochain_num,
+                        "numero_recu": numero_recu,
+                        "date_fichier": date_vente,
+                        "total_verse": total_verse,
+                    }
 
                     st.session_state.panier = []
                     load_sheet.clear()
+                    st.success(
+                        "Vente enregistrée avec succès. "
+                        "Les documents sont disponibles ci-dessous."
+                    )
 
                 except Exception as e:
                     st.error(f"Erreur lors de l'enregistrement de la vente : {e}")
+
+        # Zone indépendante des boutons d'enregistrement :
+        # chaque document peut être téléchargé à tout moment, plusieurs fois.
+        documents = st.session_state.derniere_vente_documents
+        if documents:
+            st.divider()
+            st.subheader("📄 Documents de la dernière vente enregistrée")
+            st.caption(
+                "Tu peux télécharger chaque document séparément, autant de fois que nécessaire. "
+                "Le téléchargement ne réenregistre pas la vente."
+            )
+
+            bon_vente_pdf = generate_pdf(
+                documents["panier"],
+                documents["client"],
+                None,  # Toujours produire un BON DE VENTE, pas une facture.
+            )
+
+            col_doc1, col_doc2 = st.columns(2)
+            with col_doc1:
+                st.download_button(
+                    "📄 Télécharger le bon de vente",
+                    data=bon_vente_pdf,
+                    file_name=f"bon_vente_{documents['date_fichier']}.pdf",
+                    mime="application/pdf",
+                    key="download_sale_document_persistent",
+                    use_container_width=True,
+                )
+
+            with col_doc2:
+                if documents["total_verse"] > 0:
+                    recu_pdf = generate_receipt_pdf(
+                        documents["panier"],
+                        documents["client"],
+                        documents["numero_recu"],
+                        documents["numero_facture"] or None,
+                    )
+                    st.download_button(
+                        "🧾 Télécharger le bon de versement",
+                        data=recu_pdf,
+                        file_name=f"bon_versement_{documents['numero_recu']}.pdf",
+                        mime="application/pdf",
+                        key="download_payment_receipt_persistent",
+                        use_container_width=True,
+                    )
+                else:
+                    st.info(
+                        "Aucun bon de versement : aucun montant n'a été payé "
+                        "pour cette vente."
+                    )
 
 
 # =====================================================
