@@ -581,7 +581,13 @@ elif tab_choice == "💰 Enregistrer Vente":
                     # La remise est stockée une seule fois (sur la première ligne de la commande).
                     entetes_ventes = worksheet_ventes.row_values(1)
                     if "Remise globale" not in entetes_ventes:
-                        worksheet_ventes.update_cell(1, len(entetes_ventes) + 1, "Remise globale")
+                        nouvelle_colonne = len(entetes_ventes) + 1
+                        # Google Sheets limite actuellement la feuille à 21 colonnes.
+                        # Agrandir la grille avant d'écrire en colonne V (22).
+                        nombre_colonnes_actuel = worksheet_ventes.col_count
+                        if nouvelle_colonne > nombre_colonnes_actuel:
+                            worksheet_ventes.add_cols(nouvelle_colonne - nombre_colonnes_actuel)
+                        worksheet_ventes.update_cell(1, nouvelle_colonne, "Remise globale")
 
                     for index_item, item in enumerate(st.session_state.panier):
                         # Le reste global est conservé sur la première ligne de la commande
