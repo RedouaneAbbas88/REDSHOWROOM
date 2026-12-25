@@ -433,7 +433,7 @@ elif tab_choice == "💰 Enregistrer Vente":
             "Montant versé par le client (DA)",
             min_value=0,
             max_value=int(total_ttc),
-            value=int(total_ttc),
+            value=0,
             step=1000,
             help="Saisir le montant réellement encaissé. Le client peut payer une partie ou la totalité.",
             key="vente_montant_paye",
