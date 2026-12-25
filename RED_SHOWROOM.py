@@ -81,7 +81,6 @@ def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=Non
 
     total_vente = sum(item["Total TTC"] for item in panier)
     total_verse = sum(item["Payé"] for item in panier)
-    reste_a_payer = sum(item["Reste"] for item in panier)
 
     pdf.set_font("Arial", "B", 16)
     pdf.cell(190, 10, "NORTH AFRICA ELECTRONICS", ln=True, align="C")
@@ -113,8 +112,6 @@ def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=Non
     pdf.cell(190, 9, f"Montant total de la vente : {total_vente:,.0f} DA", ln=True)
     pdf.set_font("Arial", "B", 13)
     pdf.cell(190, 11, f"MONTANT VERSE : {total_verse:,.0f} DA", border=1, ln=True, align="C")
-    pdf.set_font("Arial", size=11)
-    pdf.cell(190, 9, f"Reste a payer : {reste_a_payer:,.0f} DA", ln=True)
 
     pdf.ln(18)
     pdf.cell(95, 10, "Signature du client", align="C")
@@ -190,7 +187,6 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
     esc = html_lib.escape
     total = sum(to_number(item.get("Total TTC", 0)) for item in panier)
     paid = sum(to_number(item.get("Payé", 0)) for item in panier)
-    remaining = sum(to_number(item.get("Reste", 0)) for item in panier)
     rows = ""
     if not receipt:
         for item in panier:
@@ -211,15 +207,14 @@ def build_print_html(title, client_info, panier, receipt=False, reference=""):
         <strong>{paid:,.0f} DA</strong></div>
         <div class="totals">
           <p>Montant total de la vente : <b>{total:,.0f} DA</b></p>
-          <p>Reste à payer : <b>{remaining:,.0f} DA</b></p>
+          <p>Mode : <b>Versement reçu</b></p>
         </div>"""
     else:
         body = f"""
         <table><thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire TTC</th><th>Total TTC</th></tr></thead>
         <tbody>{rows}</tbody></table>
         <div class="total-line">TOTAL TTC : <strong>{total:,.0f} DA</strong></div>
-        <div class="totals"><p>Montant versé : <b>{paid:,.0f} DA</b></p>
-        <p>Reste à payer : <b>{remaining:,.0f} DA</b></p></div>"""
+        <div class="totals"><p>Montant encaissé : <b>{paid:,.0f} DA</b></p></div>"""
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
       body{{font-family:Arial,sans-serif;color:#1f2937;margin:0;background:#eef2f7}}
       .page{{width:190mm;min-height:260mm;margin:18px auto;padding:18mm;background:white;box-sizing:border-box}}
@@ -420,16 +415,9 @@ elif tab_choice == "💰 Enregistrer Vente":
         client_tel = st.text_input("Contact téléphone *")
         client_adresse = st.text_input("Adresse *")
 
-        montant_paye = st.number_input(
-            "Montant payé pour ce produit (DA)",
-            min_value=0,
-            max_value=int(total_ttc),
-            value=int(total_ttc),
-            step=1,
-        )
-
-        reste = int(total_ttc) - int(montant_paye)
-        st.warning(f"Reste à payer : {reste:,.0f} DA")
+        montant_paye = int(total_ttc)
+        reste = 0
+        st.success(f"Paiement intégral : {montant_paye:,.0f} DA — aucun reste à payer.")
 
         if st.button("➕ Ajouter au panier"):
             if (
@@ -468,12 +456,9 @@ elif tab_choice == "💰 Enregistrer Vente":
 
             total_panier = sum(item["Total TTC"] for item in st.session_state.panier)
             paye_panier = sum(item["Payé"] for item in st.session_state.panier)
-            reste_panier = sum(item["Reste"] for item in st.session_state.panier)
-
-            col1, col2, col3 = st.columns(3)
+            col1, col2 = st.columns(2)
             col1.metric("Total TTC", f"{total_panier:,.0f} DA")
-            col2.metric("Total payé", f"{paye_panier:,.0f} DA")
-            col3.metric("Reste à payer", f"{reste_panier:,.0f} DA")
+            col2.metric("Montant encaissé", f"{paye_panier:,.0f} DA")
 
             col_validate, col_clear = st.columns(2)
 
@@ -535,7 +520,7 @@ elif tab_choice == "💰 Enregistrer Vente":
                     client_info = dict(panier_enregistre[0])
                     total_verse = sum(item["Payé"] for item in panier_enregistre)
 
-                    numero_recu = generate_reference("VER") if total_verse > 0 else None
+                    numero_recu = generate_reference("VER")
                     date_vente = datetime.now().strftime("%Y%m%d-%H%M%S")
 
                     st.session_state.derniere_vente_documents = {
@@ -591,30 +576,24 @@ elif tab_choice == "💰 Enregistrer Vente":
                     )
 
             with col_doc2:
-                if documents["total_verse"] > 0:
-                    recu_pdf = generate_receipt_pdf(
+                recu_pdf = generate_receipt_pdf(
                         documents["panier"],
                         documents["client"],
                         documents["numero_recu"],
                         documents["numero_facture"] or None,
                     )
-                    st.download_button(
-                        "🧾 Télécharger le bon de versement",
-                        data=recu_pdf,
-                        file_name=f"bon_versement_{documents['numero_recu']}.pdf",
-                        mime="application/pdf",
-                        key="download_payment_receipt_persistent",
-                        use_container_width=True,
-                    )
-                    if st.button("🖨️ Imprimer le bon de versement", key="print_latest_receipt", use_container_width=True):
-                        st.session_state["latest_print_html"] = build_print_html(
-                            "BON DE VERSEMENT", documents["client"], documents["panier"],
-                            receipt=True, reference=documents["numero_recu"]
-                        )
-                else:
-                    st.info(
-                        "Aucun bon de versement : aucun montant n'a été payé "
-                        "pour cette vente."
+                st.download_button(
+                    "🧾 Télécharger le bon de versement",
+                    data=recu_pdf,
+                    file_name=f"bon_versement_{documents['numero_recu']}.pdf",
+                    mime="application/pdf",
+                    key="download_payment_receipt_persistent",
+                    use_container_width=True,
+                )
+                if st.button("🖨️ Imprimer le bon de versement", key="print_latest_receipt", use_container_width=True):
+                    st.session_state["latest_print_html"] = build_print_html(
+                        "BON DE VERSEMENT", documents["client"], documents["panier"],
+                        receipt=True, reference=documents["numero_recu"]
                     )
 
             if st.session_state.get("latest_print_html"):
@@ -730,14 +709,12 @@ elif tab_choice == "🗂️ Archive clients":
                 date_cmd = str(premiere.get("Date", ""))
                 total_cmd = sum(to_number(v) for v in lignes.get("Total TTC", pd.Series(dtype=float)))
                 paye_cmd = sum(to_number(v) for v in lignes.get("Payé", pd.Series(dtype=float)))
-                reste_cmd = sum(to_number(v) for v in lignes.get("Reste", pd.Series(dtype=float)))
                 with st.container(border=True):
                     st.markdown(f"**Commande : {commande_ref}**")
                     st.caption(f"Date : {date_cmd} · {len(lignes)} produit(s)")
-                    c1, c2, c3 = st.columns(3)
+                    c1, c2 = st.columns(2)
                     c1.metric("Total TTC", f"{total_cmd:,.0f} DA")
-                    c2.metric("Versé", f"{paye_cmd:,.0f} DA")
-                    c3.metric("Reste", f"{reste_cmd:,.0f} DA")
+                    c2.metric("Montant encaissé", f"{paye_cmd:,.0f} DA")
 
                     panier_archive = []
                     for _, ligne in lignes.iterrows():
@@ -762,14 +739,11 @@ elif tab_choice == "🗂️ Archive clients":
                                 receipt=False, reference=str(commande_ref)
                             )
                     with col_receipt:
-                        if paye_cmd > 0:
-                            if st.button("🖨️ Imprimer bon de versement", key=f"print_receipt_archive_{idx}", use_container_width=True):
-                                st.session_state["archive_print_html"] = build_print_html(
-                                    "BON DE VERSEMENT", client_archive, panier_archive,
-                                    receipt=True, reference=str(commande_ref)
-                                )
-                        else:
-                            st.button("Bon de versement indisponible", key=f"no_receipt_archive_{idx}", disabled=True, use_container_width=True)
+                        if st.button("🖨️ Imprimer bon de versement", key=f"print_receipt_archive_{idx}", use_container_width=True):
+                            st.session_state["archive_print_html"] = build_print_html(
+                                "BON DE VERSEMENT", client_archive, panier_archive,
+                                receipt=True, reference=str(commande_ref)
+                            )
 
             if st.session_state.get("archive_print_html"):
                 st.divider()
