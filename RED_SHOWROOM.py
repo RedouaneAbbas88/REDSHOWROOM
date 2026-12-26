@@ -599,6 +599,20 @@ if tab_choice == "🚚 Commandes à livrer":
                         )
                     df_livraisons = df_livraisons[masque].copy()
 
+            # Harmoniser l'intitulé de l'adresse : certaines versions de la feuille
+            # utilisent « Adresse client », « Adresse du client », etc.
+            def normaliser_entete(valeur):
+                valeur = unicodedata.normalize("NFKD", str(valeur)).encode("ascii", "ignore").decode("ascii")
+                return re.sub(r"[^a-z0-9]", "", valeur.lower())
+
+            colonne_adresse = next(
+                (c for c in df_livraisons.columns
+                 if normaliser_entete(c) in {"adresse", "adresseclient", "adresseduclient", "adresselivraison"}),
+                None,
+            )
+            if colonne_adresse and colonne_adresse != "Adresse":
+                df_livraisons["Adresse"] = df_livraisons[colonne_adresse]
+
             # Regrouper les lignes produits d'une même commande. Le numéro de facture
             # est prioritaire ; à défaut, on utilise date de vente + client + téléphone.
             for col in ["Nom", "Téléphone", "Adresse", "Vendeur", "Produit", "Quantité", "Remarque", "Date", "Reste"]:
