@@ -104,7 +104,7 @@ def ensure_ventes_headers(ws):
                 ws.add_cols(len(headers) - ws.col_count)
             ws.update_cell(1, len(headers), "Numéro de facture")
 
-    for required in ["Date prévue de livraison"]:
+    for required in ["Vendeur", "Date prévue de livraison"]:
         if required not in headers:
             headers.append(required)
             if len(headers) > ws.col_count:
@@ -224,6 +224,9 @@ def generate_receipt_pdf(panier, client_info, receipt_number, invoice_number=Non
         pdf.multi_cell(190, 8, f"Adresse : {client_info['Adresse']}")
     if client_info.get("Vendeur"):
         pdf.cell(190, 8, f"Conseiller vendeur : {client_info['Vendeur']}", ln=True)
+    if client_info.get("Date prévue de livraison"):
+        date_livraison = str(client_info["Date prévue de livraison"])
+        pdf.cell(190, 8, f"Date prévue de livraison : {date_livraison}", ln=True)
 
     pdf.ln(5)
     pdf.set_font("Arial", size=11)
@@ -271,6 +274,9 @@ def generate_pdf(panier, client_info, sale_number=None):
         pdf.multi_cell(190, 8, f"Adresse : {client_info['Adresse']}")
     if client_info.get("Vendeur"):
         pdf.cell(190, 8, f"Conseiller vendeur : {client_info['Vendeur']}", ln=True)
+    if client_info.get("Date prévue de livraison"):
+        date_livraison = str(client_info["Date prévue de livraison"])
+        pdf.cell(190, 8, f"Date prévue de livraison : {date_livraison}", ln=True)
 
     pdf.ln(5)
     pdf.set_font("Arial", "B", 10)
@@ -391,7 +397,8 @@ def build_print_html(title, client_info, panier, receipt=False, reference="", is
     <p><b>Nom :</b> {esc(str(client_info.get('Nom','')))}</p>
     <p><b>Téléphone :</b> {esc(str(client_info.get('Téléphone','')))}</p>
     <p><b>Adresse :</b> {esc(str(client_info.get('Adresse','')))}</p>
-    <p><b>Conseiller vendeur :</b> {esc(str(client_info.get('Vendeur','')))}</p></section>
+    <p><b>Conseiller vendeur :</b> {esc(str(client_info.get('Vendeur','')))}</p>
+    <p><b>Date prévue de livraison :</b> {esc(str(client_info.get('Date prévue de livraison','Non renseignée')))}</p></section>
     {body}
     <div class="signatures"><div>Signature du client</div><div>Cachet et signature</div></div>
     </main></body></html>"""
@@ -924,6 +931,7 @@ elif tab_choice == "🗂️ Archive des ventes":
                         "Téléphone": tel_client,
                         "Adresse": str(premiere.get("Adresse", "")),
                         "Vendeur": str(premiere.get("Vendeur", "")),
+                        "Date prévue de livraison": str(premiere.get("Date prévue de livraison", "")),
                     }
                     col_sale, col_receipt = st.columns(2)
                     with col_sale:
