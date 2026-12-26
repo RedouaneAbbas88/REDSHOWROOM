@@ -104,7 +104,7 @@ def ensure_ventes_headers(ws):
                 ws.add_cols(len(headers) - ws.col_count)
             ws.update_cell(1, len(headers), "Numéro de facture")
 
-    for required in ["Vendeur", "Date prévue de livraison"]:
+    for required in ["Vendeur", "Date prévue de livraison", "Remarque"]:
         if required not in headers:
             headers.append(required)
             if len(headers) > ws.col_count:
@@ -398,7 +398,8 @@ def build_print_html(title, client_info, panier, receipt=False, reference="", is
     <p><b>Téléphone :</b> {esc(str(client_info.get('Téléphone','')))}</p>
     <p><b>Adresse :</b> {esc(str(client_info.get('Adresse','')))}</p>
     <p><b>Conseiller vendeur :</b> {esc(str(client_info.get('Vendeur','')))}</p>
-    <p><b>Date prévue de livraison :</b> {esc(str(client_info.get('Date prévue de livraison','Non renseignée')))}</p></section>
+    <p><b>Date prévue de livraison :</b> {esc(str(client_info.get('Date prévue de livraison','Non renseignée')))}</p>
+    {f"<p><b>Remarque :</b> {esc(str(client_info.get('Remarque','')))}</p>" if client_info.get('Remarque') else ''}</section>
     {body}
     <div class="signatures"><div>Signature du client</div><div>Cachet et signature</div></div>
     </main></body></html>"""
@@ -462,7 +463,7 @@ def preparer_nouvelle_commande():
     for key in (
         "vente_produit", "vente_quantite", "vente_vendeur",
         "vente_client_nom", "vente_client_tel", "vente_client_adresse",
-        "vente_montant_paye", "vente_montant_paye_global", "vente_remise_globale",
+        "vente_montant_paye", "vente_montant_paye_global", "vente_remise_globale", "vente_remarque",
     ):
         st.session_state.pop(key, None)
 
@@ -580,6 +581,13 @@ if tab_choice == "💰 Enregistrer Vente":
             df_panier = pd.DataFrame(st.session_state.panier)
             st.dataframe(df_panier, use_container_width=True, hide_index=True)
 
+            remarque_commande = st.text_area(
+                "Remarque",
+                placeholder="Saisir une remarque concernant cette commande...",
+                key="vente_remarque",
+                help="Cette remarque sera enregistrée dans la colonne « Remarque » de Google Sheets, une seule fois par commande.",
+            )
+
             total_panier = sum(item["Total TTC"] for item in st.session_state.panier)
 
             remise_globale = st.number_input(
@@ -631,6 +639,7 @@ if tab_choice == "💰 Enregistrer Vente":
                     ligne_doc["Remise globale"] = int(remise_globale) if index_doc == 0 else 0
                     ligne_doc["Payé"] = 0
                 client_devis = dict(panier_devis[0])
+                client_devis["Remarque"] = remarque_commande
                 reference_devis = generate_reference("DEV")
                 st.session_state["latest_print_html"] = build_print_html(
                     "DEVIS", client_devis, panier_devis,
@@ -724,6 +733,7 @@ if tab_choice == "💰 Enregistrer Vente":
                             "Vendeur": item["Vendeur"],
                             "Remise globale": remise_ligne,
                             "Date prévue de livraison": item.get("Date prévue de livraison", ""),
+                            "Remarque": remarque_commande if index_item == 0 else "",
                         }
                         # Écrire selon les en-têtes réels de la feuille pour éviter
                         # tout décalage si des colonnes supplémentaires existent.
@@ -751,6 +761,7 @@ if tab_choice == "💰 Enregistrer Vente":
                         ligne_doc["Reste"] = max(net_commande - total_paye_commande, 0) if index_doc == 0 else 0
 
                     client_info = dict(panier_enregistre[0])
+                    client_info["Remarque"] = remarque_commande
                     total_verse = sum(item["Payé"] for item in panier_enregistre)
 
                     numero_recu = generate_reference("VER")
@@ -932,6 +943,7 @@ elif tab_choice == "🗂️ Archive des ventes":
                         "Adresse": str(premiere.get("Adresse", "")),
                         "Vendeur": str(premiere.get("Vendeur", "")),
                         "Date prévue de livraison": str(premiere.get("Date prévue de livraison", "")),
+                        "Remarque": str(premiere.get("Remarque", "")),
                     }
                     col_sale, col_receipt = st.columns(2)
                     with col_sale:
