@@ -44,6 +44,14 @@ except Exception as e:
 # =====================================================
 # FONCTIONS UTILITAIRES
 # =====================================================
+def libelle_date_fr(valeur):
+    """Formate une date pour le sélecteur de programme de livraison."""
+    try:
+        return pd.to_datetime(valeur).strftime("%d/%m/%Y")
+    except (TypeError, ValueError):
+        return str(valeur)
+
+
 def get_records_safe(worksheet):
     """Lit les lignes sans planter si la feuille contient des en-têtes dupliqués."""
     values = worksheet.get_all_values()
