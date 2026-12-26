@@ -1,5 +1,7 @@
 import io
 import html as html_lib
+import re
+import unicodedata
 from datetime import datetime
 
 import gspread
@@ -513,12 +515,35 @@ if tab_choice == "🚚 Commandes à livrer":
                     return (pd.Timestamp("1899-12-30") + pd.to_timedelta(nombre, unit="D")).date()
             except (ValueError, TypeError, OverflowError):
                 pass
-            # Essayer les formats les plus courants avant le parseur général.
+            # Formats numériques courants.
             for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%Y %H:%M:%S"):
                 try:
                     return datetime.strptime(texte, fmt).date()
                 except ValueError:
                     continue
+
+            # Format français Google Sheets : « vendredi 25 décembre 2026 ».
+            # On retire le jour de la semaine et on convertit le mois français
+            # en numéro pour ne pas dépendre de la langue du serveur Streamlit.
+            texte_norm = unicodedata.normalize("NFD", texte.lower())
+            texte_norm = "".join(c for c in texte_norm if unicodedata.category(c) != "Mn")
+            texte_norm = re.sub(r"\s+", " ", texte_norm).strip()
+            jours = {"lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"}
+            morceaux = texte_norm.split()
+            if morceaux and morceaux[0] in jours:
+                morceaux = morceaux[1:]
+            mois = {
+                "janvier": "01", "fevrier": "02", "mars": "03", "avril": "04",
+                "mai": "05", "juin": "06", "juillet": "07", "aout": "08",
+                "septembre": "09", "octobre": "10", "novembre": "11", "decembre": "12",
+            }
+            if len(morceaux) >= 3:
+                jour_txt, mois_txt, annee_txt = morceaux[0], morceaux[1], morceaux[2]
+                if mois_txt in mois:
+                    try:
+                        return datetime.strptime(f"{int(jour_txt):02d}/{mois[mois_txt]}/{annee_txt}", "%d/%m/%Y").date()
+                    except (ValueError, TypeError):
+                        pass
             try:
                 date_convertie = pd.to_datetime(texte, errors="coerce", dayfirst=True)
                 return pd.NaT if pd.isna(date_convertie) else date_convertie.date()
@@ -537,35 +562,56 @@ if tab_choice == "🚚 Commandes à livrer":
             else:
                 st.caption("La colonne existe, mais aucune date n'est renseignée dans les lignes de ventes.")
         else:
-            date_min = min(df_livraisons["_date_livraison"])
-            date_max = max(df_livraisons["_date_livraison"])
-            col_date1, col_date2 = st.columns(2)
-            with col_date1:
-                periode_livraison = st.date_input(
-                    "Période prévue de livraison",
-                    value=(date_min, date_max),
-                    min_value=date_min,
-                    max_value=date_max,
-                    key="filtre_periode_livraison",
-                    help="Choisissez une date de début et une date de fin pour filtrer les commandes."
-                )
-            with col_date2:
-                recherche_livraison = st.text_input(
-                    "Rechercher un client / téléphone / vendeur",
-                    key="recherche_commande_livraison",
-                    placeholder="Saisir un nom, téléphone ou vendeur..."
-                )
-
-            if isinstance(periode_livraison, (tuple, list)) and len(periode_livraison) == 2:
-                date_debut, date_fin = periode_livraison
-                filtre = (
-                    (df_livraisons["_date_livraison"] >= date_debut) &
-                    (df_livraisons["_date_livraison"] <= date_fin)
-                )
-                df_livraisons = df_livraisons[filtre].copy()
+            # Tableau récapitulatif en haut : programme de livraison par date.
+            # Les commandes sont comptées une seule fois, même si elles contiennent
+            # plusieurs lignes de produits.
+            for col in ["Nom", "Téléphone", "Date"]:
+                if col not in df_livraisons.columns:
+                    df_livraisons[col] = ""
+            if "Numéro de facture" in df_livraisons.columns:
+                refs_resume = df_livraisons["Numéro de facture"].fillna("").astype(str).str.strip()
             else:
-                st.info("Sélectionnez une date de début et une date de fin pour afficher les commandes.")
-                df_livraisons = df_livraisons.iloc[0:0].copy()
+                refs_resume = pd.Series("", index=df_livraisons.index)
+            df_livraisons["_cle_resume"] = refs_resume
+            sans_ref_resume = df_livraisons["_cle_resume"] == ""
+            df_livraisons.loc[sans_ref_resume, "_cle_resume"] = (
+                df_livraisons.loc[sans_ref_resume, "Date"].fillna("").astype(str) + "|" +
+                df_livraisons.loc[sans_ref_resume, "Nom"].fillna("").astype(str) + "|" +
+                df_livraisons.loc[sans_ref_resume, "Téléphone"].fillna("").astype(str)
+            )
+            resume_dates = (
+                df_livraisons.groupby("_date_livraison")["_cle_resume"]
+                .nunique().reset_index(name="Nombre de commandes")
+                .sort_values("_date_livraison")
+            )
+            jours_fr = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+            mois_fr = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+            def libelle_date_fr(d):
+                return f"{jours_fr[d.weekday()]} {d.day:02d} {mois_fr[d.month - 1]} {d.year}"
+
+            resume_dates["Date prévue"] = resume_dates["_date_livraison"].apply(libelle_date_fr)
+            resume_dates = resume_dates[["Date prévue", "Nombre de commandes"]]
+
+            st.subheader("📅 Programme des livraisons par date")
+            st.dataframe(resume_dates, use_container_width=True, hide_index=True, height=190)
+
+            dates_disponibles = sorted(df_livraisons["_date_livraison"].dropna().unique().tolist())
+            libelles_dates = {d: libelle_date_fr(d) for d in dates_disponibles}
+            date_selectionnee = st.selectbox(
+                "Afficher le programme du :",
+                options=dates_disponibles,
+                format_func=lambda d: libelles_dates[d],
+                index=0,
+                key="date_programme_livraison",
+            )
+            recherche_livraison = st.text_input(
+                "Rechercher un client / téléphone / vendeur",
+                key="recherche_commande_livraison",
+                placeholder="Saisir un nom, téléphone ou vendeur..."
+            )
+            df_livraisons = df_livraisons[
+                df_livraisons["_date_livraison"] == date_selectionnee
+            ].copy()
 
             if recherche_livraison.strip():
                 colonnes_recherche = [c for c in ["Nom", "Téléphone", "Vendeur"] if c in df_livraisons.columns]
@@ -604,7 +650,7 @@ if tab_choice == "🚚 Commandes à livrer":
                     if produit_nom:
                         produits_cmd.append(f"{produit_nom} × {quantite:g}")
                 commandes_livraison.append({
-                    "Date prévue": premiere["_date_livraison"].strftime("%d/%m/%Y"),
+                    "Date prévue": libelle_date_fr(premiere["_date_livraison"]),
                     "Client": str(premiere.get("Nom", "")),
                     "Téléphone": str(premiere.get("Téléphone", "")),
                     "Adresse": str(premiere.get("Adresse", "")),
