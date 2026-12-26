@@ -498,6 +498,15 @@ if tab_choice == "🚚 Commandes à livrer":
     st.header("🚚 Commandes à livrer")
     st.caption("Consultez les commandes selon leur date prévue de livraison.")
 
+    # Créer la colonne de suivi de livraison si elle n'existe pas encore.
+    ws_livraisons = spreadsheet.worksheet("Ventes")
+    entetes_livraisons = ws_livraisons.row_values(1)
+    if "Statut livraison" not in entetes_livraisons:
+        if len(entetes_livraisons) >= ws_livraisons.col_count:
+            ws_livraisons.add_cols(1)
+        ws_livraisons.update_cell(1, len(entetes_livraisons) + 1, "Statut livraison")
+        load_sheet.clear()
+
     df_livraisons = load_sheet("Ventes")
     if df_livraisons.empty:
         st.info("Aucune commande enregistrée pour le moment.")
@@ -615,7 +624,7 @@ if tab_choice == "🚚 Commandes à livrer":
 
             # Regrouper les lignes produits d'une même commande. Le numéro de facture
             # est prioritaire ; à défaut, on utilise date de vente + client + téléphone.
-            for col in ["Nom", "Téléphone", "Adresse", "Vendeur", "Produit", "Quantité", "Remarque", "Date", "Reste"]:
+            for col in ["Nom", "Téléphone", "Adresse", "Vendeur", "Produit", "Quantité", "Remarque", "Date", "Reste", "Statut livraison"]:
                 if col not in df_livraisons.columns:
                     df_livraisons[col] = ""
             if "Numéro de facture" in df_livraisons.columns:
@@ -640,13 +649,18 @@ if tab_choice == "🚚 Commandes à livrer":
                     if produit_nom:
                         produits_cmd.append(f"{produit_nom} × {quantite:g}")
                 reste_commande = sum(to_number(v) for v in lignes_cmd["Reste"])
+                statuts_commande = [str(v).strip() for v in lignes_cmd["Statut livraison"].tolist() if str(v).strip()]
+                statut_commande = statuts_commande[0] if statuts_commande else "À livrer"
+                lignes_feuille = [int(i) + 2 for i in lignes_cmd.index]
                 commandes_livraison.append({
                     "Nom et prénom": str(premiere.get("Nom", "")),
                     "Téléphone": str(premiere.get("Téléphone", "")),
                     "Produits à livrer": "\n".join(produits_cmd),
                     "Reste à payer": f"{reste_commande:,.0f} DA",
                     "Adresse": str(premiere.get("Adresse", "")),
+                    "Statut": statut_commande,
                     "_date_tri": premiere["_date_livraison"],
+                    "_lignes_feuille": lignes_feuille,
                 })
 
             commandes_livraison.sort(key=lambda x: x["_date_tri"])
@@ -658,6 +672,36 @@ if tab_choice == "🚚 Commandes à livrer":
                     for commande in commandes_livraison
                 ])
                 st.dataframe(tableau_livraison, use_container_width=True, hide_index=True)
+
+                st.divider()
+                st.subheader("Mettre à jour le statut d'une livraison")
+                choix_commandes = {
+                    f"{c['Nom et prénom']} — {c['Téléphone']} — {c['Produits à livrer'].replace(chr(10), ', ')}": i
+                    for i, c in enumerate(commandes_livraison)
+                }
+                choix_libelle = st.selectbox(
+                    "Sélectionner la commande",
+                    options=list(choix_commandes.keys()),
+                    key="commande_statut_livraison",
+                )
+                commande_selectionnee = commandes_livraison[choix_commandes[choix_libelle]]
+                statuts_possibles = ["À livrer", "En cours de livraison", "Livré"]
+                statut_actuel = commande_selectionnee["Statut"]
+                index_statut = statuts_possibles.index(statut_actuel) if statut_actuel in statuts_possibles else 0
+                nouveau_statut = st.selectbox(
+                    "Nouveau statut", options=statuts_possibles, index=index_statut,
+                    key="nouveau_statut_livraison",
+                )
+                if st.button("Enregistrer le statut", type="primary", key="btn_enregistrer_statut_livraison"):
+                    try:
+                        col_statut = entetes_livraisons.index("Statut livraison") + 1
+                        for numero_ligne in commande_selectionnee["_lignes_feuille"]:
+                            ws_livraisons.update_cell(numero_ligne, col_statut, nouveau_statut)
+                        load_sheet.clear()
+                        st.success(f"Statut mis à jour : {nouveau_statut}")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Impossible de mettre à jour le statut : {e}")
             else:
                 st.info("Aucune commande trouvée pour cette période et cette recherche.")
 
