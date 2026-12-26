@@ -472,12 +472,128 @@ def preparer_nouvelle_commande():
 # NAVIGATION
 # =====================================================
 tabs = [
+    "🚚 Commandes à livrer",
     "💰 Enregistrer Vente",
     "🗂️ Archive des ventes",
     "💳 Paiements clients",
 ]
 
 tab_choice = st.radio("Choisir un onglet", tabs, horizontal=True)
+
+
+# =====================================================
+# ONGLET — COMMANDES À LIVRER
+# =====================================================
+if tab_choice == "🚚 Commandes à livrer":
+    st.header("🚚 Commandes à livrer")
+    st.caption("Consultez les commandes selon leur date prévue de livraison.")
+
+    df_livraisons = load_sheet("Ventes")
+    if df_livraisons.empty:
+        st.info("Aucune commande enregistrée pour le moment.")
+    elif "Date prévue de livraison" not in df_livraisons.columns:
+        st.warning("La colonne « Date prévue de livraison » est absente de l'onglet Google Sheets « Ventes ».")
+    else:
+        # Nettoyer et convertir les dates de livraison, qu'elles soient stockées
+        # sous forme AAAA-MM-JJ ou JJ/MM/AAAA dans Google Sheets.
+        df_livraisons = df_livraisons.copy()
+        df_livraisons["_date_livraison"] = pd.to_datetime(
+            df_livraisons["Date prévue de livraison"], errors="coerce", dayfirst=True
+        ).dt.date
+        df_livraisons = df_livraisons[df_livraisons["_date_livraison"].notna()].copy()
+
+        if df_livraisons.empty:
+            st.info("Aucune commande ne possède une date prévue de livraison valide.")
+        else:
+            date_min = min(df_livraisons["_date_livraison"])
+            date_max = max(df_livraisons["_date_livraison"])
+            col_date1, col_date2 = st.columns(2)
+            with col_date1:
+                periode_livraison = st.date_input(
+                    "Période prévue de livraison",
+                    value=(date_min, date_max),
+                    min_value=date_min,
+                    max_value=date_max,
+                    key="filtre_periode_livraison",
+                    help="Choisissez une date de début et une date de fin pour filtrer les commandes."
+                )
+            with col_date2:
+                recherche_livraison = st.text_input(
+                    "Rechercher un client / téléphone / vendeur",
+                    key="recherche_commande_livraison",
+                    placeholder="Saisir un nom, téléphone ou vendeur..."
+                )
+
+            if isinstance(periode_livraison, (tuple, list)) and len(periode_livraison) == 2:
+                date_debut, date_fin = periode_livraison
+                filtre = (
+                    (df_livraisons["_date_livraison"] >= date_debut) &
+                    (df_livraisons["_date_livraison"] <= date_fin)
+                )
+                df_livraisons = df_livraisons[filtre].copy()
+            else:
+                st.info("Sélectionnez une date de début et une date de fin pour afficher les commandes.")
+                df_livraisons = df_livraisons.iloc[0:0].copy()
+
+            if recherche_livraison.strip():
+                colonnes_recherche = [c for c in ["Nom", "Téléphone", "Vendeur"] if c in df_livraisons.columns]
+                if colonnes_recherche:
+                    masque = pd.Series(False, index=df_livraisons.index)
+                    for colonne in colonnes_recherche:
+                        masque |= df_livraisons[colonne].fillna("").astype(str).str.contains(
+                            recherche_livraison.strip(), case=False, na=False
+                        )
+                    df_livraisons = df_livraisons[masque].copy()
+
+            # Regrouper les lignes produits d'une même commande. Le numéro de facture
+            # est prioritaire ; à défaut, on utilise date de vente + client + téléphone.
+            for col in ["Nom", "Téléphone", "Adresse", "Vendeur", "Produit", "Quantité", "Remarque", "Date"]:
+                if col not in df_livraisons.columns:
+                    df_livraisons[col] = ""
+            if "Numéro de facture" in df_livraisons.columns:
+                refs = df_livraisons["Numéro de facture"].fillna("").astype(str).str.strip()
+            else:
+                refs = pd.Series("", index=df_livraisons.index)
+            df_livraisons["_commande_livraison"] = refs
+            sans_reference = df_livraisons["_commande_livraison"] == ""
+            df_livraisons.loc[sans_reference, "_commande_livraison"] = (
+                df_livraisons.loc[sans_reference, "Date"].fillna("").astype(str) + "|" +
+                df_livraisons.loc[sans_reference, "Nom"].fillna("").astype(str) + "|" +
+                df_livraisons.loc[sans_reference, "Téléphone"].fillna("").astype(str)
+            )
+
+            commandes_livraison = []
+            for _, lignes_cmd in df_livraisons.groupby("_commande_livraison", sort=False):
+                premiere = lignes_cmd.iloc[0]
+                produits_cmd = []
+                for _, ligne in lignes_cmd.iterrows():
+                    produit_nom = str(ligne.get("Produit", "")).strip()
+                    quantite = to_number(ligne.get("Quantité", 0))
+                    if produit_nom:
+                        produits_cmd.append(f"{produit_nom} × {quantite:g}")
+                commandes_livraison.append({
+                    "Date prévue": premiere["_date_livraison"].strftime("%d/%m/%Y"),
+                    "Client": str(premiere.get("Nom", "")),
+                    "Téléphone": str(premiere.get("Téléphone", "")),
+                    "Adresse": str(premiere.get("Adresse", "")),
+                    "Vendeur(s)": str(premiere.get("Vendeur", "")),
+                    "Produits / Quantités": "\n".join(produits_cmd),
+                    "Remarque": str(premiere.get("Remarque", "")),
+                    "Référence": str(premiere.get("Numéro de facture", "")),
+                    "_date_tri": premiere["_date_livraison"],
+                })
+
+            commandes_livraison.sort(key=lambda x: x["_date_tri"])
+            st.divider()
+            st.metric("Nombre de commandes à livrer", len(commandes_livraison))
+            if commandes_livraison:
+                tableau_livraison = pd.DataFrame([
+                    {k: v for k, v in commande.items() if not k.startswith("_")}
+                    for commande in commandes_livraison
+                ])
+                st.dataframe(tableau_livraison, use_container_width=True, hide_index=True)
+            else:
+                st.info("Aucune commande trouvée pour cette période et cette recherche.")
 
 
 # =====================================================
