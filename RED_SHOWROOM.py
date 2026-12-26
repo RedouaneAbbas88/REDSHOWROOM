@@ -562,39 +562,7 @@ if tab_choice == "🚚 Commandes à livrer":
             else:
                 st.caption("La colonne existe, mais aucune date n'est renseignée dans les lignes de ventes.")
         else:
-            # Tableau récapitulatif en haut : programme de livraison par date.
-            # Les commandes sont comptées une seule fois, même si elles contiennent
-            # plusieurs lignes de produits.
-            for col in ["Nom", "Téléphone", "Date"]:
-                if col not in df_livraisons.columns:
-                    df_livraisons[col] = ""
-            if "Numéro de facture" in df_livraisons.columns:
-                refs_resume = df_livraisons["Numéro de facture"].fillna("").astype(str).str.strip()
-            else:
-                refs_resume = pd.Series("", index=df_livraisons.index)
-            df_livraisons["_cle_resume"] = refs_resume
-            sans_ref_resume = df_livraisons["_cle_resume"] == ""
-            df_livraisons.loc[sans_ref_resume, "_cle_resume"] = (
-                df_livraisons.loc[sans_ref_resume, "Date"].fillna("").astype(str) + "|" +
-                df_livraisons.loc[sans_ref_resume, "Nom"].fillna("").astype(str) + "|" +
-                df_livraisons.loc[sans_ref_resume, "Téléphone"].fillna("").astype(str)
-            )
-            resume_dates = (
-                df_livraisons.groupby("_date_livraison")["_cle_resume"]
-                .nunique().reset_index(name="Nombre de commandes")
-                .sort_values("_date_livraison")
-            )
-            jours_fr = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
-            mois_fr = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
-            def libelle_date_fr(d):
-                return f"{jours_fr[d.weekday()]} {d.day:02d} {mois_fr[d.month - 1]} {d.year}"
-
-            resume_dates["Date prévue"] = resume_dates["_date_livraison"].apply(libelle_date_fr)
-            resume_dates = resume_dates[["Date prévue", "Nombre de commandes"]]
-
-            st.subheader("📅 Programme des livraisons par date")
-            st.dataframe(resume_dates, use_container_width=True, hide_index=True, height=190)
-
+            # Sélection de la date et recherche : affichage direct du programme en tableau.
             dates_disponibles = sorted(df_livraisons["_date_livraison"].dropna().unique().tolist())
             libelles_dates = {d: libelle_date_fr(d) for d in dates_disponibles}
             date_selectionnee = st.selectbox(
@@ -625,7 +593,7 @@ if tab_choice == "🚚 Commandes à livrer":
 
             # Regrouper les lignes produits d'une même commande. Le numéro de facture
             # est prioritaire ; à défaut, on utilise date de vente + client + téléphone.
-            for col in ["Nom", "Téléphone", "Adresse", "Vendeur", "Produit", "Quantité", "Remarque", "Date"]:
+            for col in ["Nom", "Téléphone", "Adresse", "Vendeur", "Produit", "Quantité", "Remarque", "Date", "Reste"]:
                 if col not in df_livraisons.columns:
                     df_livraisons[col] = ""
             if "Numéro de facture" in df_livraisons.columns:
@@ -649,15 +617,13 @@ if tab_choice == "🚚 Commandes à livrer":
                     quantite = to_number(ligne.get("Quantité", 0))
                     if produit_nom:
                         produits_cmd.append(f"{produit_nom} × {quantite:g}")
+                reste_commande = sum(to_number(v) for v in lignes_cmd["Reste"])
                 commandes_livraison.append({
-                    "Date prévue": libelle_date_fr(premiere["_date_livraison"]),
-                    "Client": str(premiere.get("Nom", "")),
+                    "Nom et prénom": str(premiere.get("Nom", "")),
                     "Téléphone": str(premiere.get("Téléphone", "")),
+                    "Produits à livrer": "\n".join(produits_cmd),
+                    "Reste à payer": f"{reste_commande:,.0f} DA",
                     "Adresse": str(premiere.get("Adresse", "")),
-                    "Vendeur(s)": str(premiere.get("Vendeur", "")),
-                    "Produits / Quantités": "\n".join(produits_cmd),
-                    "Remarque": str(premiere.get("Remarque", "")),
-                    "Référence": str(premiere.get("Numéro de facture", "")),
                     "_date_tri": premiere["_date_livraison"],
                 })
 
