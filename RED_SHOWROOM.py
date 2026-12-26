@@ -494,16 +494,48 @@ if tab_choice == "🚚 Commandes à livrer":
     elif "Date prévue de livraison" not in df_livraisons.columns:
         st.warning("La colonne « Date prévue de livraison » est absente de l'onglet Google Sheets « Ventes ».")
     else:
-        # Nettoyer et convertir les dates de livraison, qu'elles soient stockées
-        # sous forme AAAA-MM-JJ ou JJ/MM/AAAA dans Google Sheets.
+        # Conversion robuste des dates issues de Google Sheets :
+        # texte ISO, JJ/MM/AAAA, date/heure, ou numéro de série Sheets/Excel.
         df_livraisons = df_livraisons.copy()
-        df_livraisons["_date_livraison"] = pd.to_datetime(
-            df_livraisons["Date prévue de livraison"], errors="coerce", dayfirst=True
-        ).dt.date
+
+        def convertir_date_livraison(valeur):
+            if valeur is None or pd.isna(valeur):
+                return pd.NaT
+            if isinstance(valeur, (datetime, pd.Timestamp)):
+                return pd.Timestamp(valeur).date()
+            texte = str(valeur).strip()
+            if not texte:
+                return pd.NaT
+            # Les dates Sheets/Excel peuvent parfois être renvoyées comme numéro.
+            try:
+                nombre = float(texte.replace(",", "."))
+                if 20000 <= nombre <= 80000:
+                    return (pd.Timestamp("1899-12-30") + pd.to_timedelta(nombre, unit="D")).date()
+            except (ValueError, TypeError, OverflowError):
+                pass
+            # Essayer les formats les plus courants avant le parseur général.
+            for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%Y %H:%M:%S"):
+                try:
+                    return datetime.strptime(texte, fmt).date()
+                except ValueError:
+                    continue
+            try:
+                date_convertie = pd.to_datetime(texte, errors="coerce", dayfirst=True)
+                return pd.NaT if pd.isna(date_convertie) else date_convertie.date()
+            except (ValueError, TypeError, OverflowError):
+                return pd.NaT
+
+        df_livraisons["_date_livraison"] = df_livraisons["Date prévue de livraison"].apply(convertir_date_livraison)
         df_livraisons = df_livraisons[df_livraisons["_date_livraison"].notna()].copy()
 
         if df_livraisons.empty:
             st.info("Aucune commande ne possède une date prévue de livraison valide.")
+            exemples_dates = load_sheet("Ventes")["Date prévue de livraison"].dropna().astype(str).str.strip()
+            exemples_dates = exemples_dates[exemples_dates != ""].head(8).tolist()
+            if exemples_dates:
+                st.caption("Valeurs actuellement trouvées dans cette colonne (pour diagnostic) : " + " | ".join(exemples_dates))
+            else:
+                st.caption("La colonne existe, mais aucune date n'est renseignée dans les lignes de ventes.")
         else:
             date_min = min(df_livraisons["_date_livraison"])
             date_max = max(df_livraisons["_date_livraison"])
